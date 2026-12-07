@@ -56,6 +56,25 @@ export function defaultToolEntries(settings: Record<string, unknown>): string[] 
   return [...settings.defaultTools as string[]];
 }
 
+/**
+ * Read the settings without taking the lock: for a value read on a hot path (the
+ * sleep inhibitor's switch), where waiting behind SettingsManager's own read or
+ * write would stall the caller. A write in flight may show torn JSON then; a
+ * failed parse answers `fallback` and the caller keeps what it had.
+ */
+export function readGlobalSettingsUnlocked<T>(
+  settingsPath: string,
+  read: (settings: Record<string, unknown>) => T,
+  fallback: T,
+): T {
+  if (!existsSync(settingsPath)) return read({});
+  try {
+    return read(parseSettings(settingsPath));
+  } catch {
+    return fallback;
+  }
+}
+
 /** Read the settings under the lock; a missing file reads as `{}` without being created. */
 export async function readGlobalSettings<T>(
   settingsPath: string,

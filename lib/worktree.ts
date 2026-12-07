@@ -1,6 +1,6 @@
 import { execFile } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpath, realpathSync } from "fs";
-import { access } from "fs/promises";
+import { access, lstat } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
 import { promisify } from "util";
 import { allowFileRoot } from "./allowed-roots";
@@ -281,8 +281,14 @@ async function resolveProjectUncached(cwd: string): Promise<ProjectInfo> {
   } catch (error) {
     // A transient failure propagates so resolveProject keeps it out of the
     // cache; whatever git itself answered is this folder's identity for now.
+    // A checkout still standing after an interrupted `git worktree remove`
+    // (its `.git` file deleted, or pointing at the admin dir git already
+    // removed) is the same worktree as one whose folder is gone, and groups
+    // back the same way. A `.git` directory is a repository of its own, never
+    // a linked worktree, however git refused it (dubious ownership, damage).
     if (isTransientGitError(error)) throw error;
-    info = projectFallback(cwd);
+    const ownRepository = await lstat(join(cwd, ".git")).then((s) => s.isDirectory(), () => false);
+    info = (ownRepository ? null : await inferRemovedWorktreeAsync(cwd)) ?? projectFallback(cwd);
   }
 
   return info;
@@ -363,6 +369,28 @@ function findWorktreeByPath(worktrees: readonly WorktreeInfo[], candidate: strin
 
 export function findCurrentWorktreePath(worktrees: readonly WorktreeInfo[], cwd: string): string | null {
   return findWorktreeByPath(worktrees, realPathOrSelf(cwd))?.path ?? null;
+}
+
+/**
+ * Whether `cwd` is a repository root (main checkout, bare clone, or `.bare`
+ * project root) or a linked worktree's top-level directory, rather than a
+ * subdirectory inside a repository. Returns `null` when `cwd` is outside a
+ * Git repository (or Git refuses it).
+ */
+export async function isWorktreeRoot(cwd: string): Promise<boolean | null> {
+  let repoRoot: string;
+  try {
+    repoRoot = await getRepoRoot(cwd);
+  } catch {
+    return null;
+  }
+  const realCwd = await realPathOrSelfAsync(cwd);
+  if (samePath(repoRoot, realCwd)) return true;
+  try {
+    return findCurrentWorktreePath(await listWorktrees(cwd), realCwd) !== null;
+  } catch {
+    return false;
+  }
 }
 
 function sanitizeBranchForDir(branch: string): string {

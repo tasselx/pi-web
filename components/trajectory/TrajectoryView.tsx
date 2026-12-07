@@ -12,6 +12,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import type { MessageKey } from "@/lib/i18n/types";
 import { useTrajectoryTranscript } from "@/hooks/useTrajectoryTranscript";
 import { deriveTrajectoryLayout } from "@/lib/trajectory/derive";
 import {
@@ -48,7 +49,7 @@ export const TrajectoryView = memo(function TrajectoryView({ sessionId, running 
 }) {
   const { t } = useI18n();
   // 移植来的模块调用不带前缀的键（如 toolbar.duration）；这里统一加上 trajectory. 前缀。
-  const tt = useMemo<TrajectoryTranslate>(() => (key, params) => t(`trajectory.${key}`, params), [t]);
+  const tt = useMemo<TrajectoryTranslate>(() => (key, params) => t(`trajectory.${key}` as MessageKey, params), [t]);
   const data = useTrajectoryTranscript(sessionId, running);
   const { transcript, status, loadEarlier } = data;
 

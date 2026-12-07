@@ -11,9 +11,12 @@
  * a saved session is, after the actions that manage the session and before
  * Delete. Never first: a menu's first item takes focus when it opens, so Enter
  * right after opening would leave the tab. Also the requests behind a project
- * group's "Delete all sessions", with `fetch` passed in.
+ * group's "Delete all sessions" and behind a row's Delete, with `fetch` passed in.
  */
 
+import type { MessageKey } from "./i18n/types";
+import { clearDraft } from "./draft-store";
+import type { SessionFamily } from "./session-family";
 import { projectNameOf, type SidebarFamilyStatus, type SidebarProject, type SidebarRow } from "./session-tree";
 import type { SessionUiStateRequest } from "./session-ui-state-shared";
 import { errorMessage } from "./errors";
@@ -113,7 +116,7 @@ export function projectRenameRequest(
  * message key and its parameters: a known refusal says why in the user's
  * language, anything else shows the server's error.
  */
-export function forkFailureMessage(code: string | undefined, error: string): { key: string; params?: { error: string } } {
+export function forkFailureMessage(code: string | undefined, error: string): { key: MessageKey; params?: { error: string } } {
   switch (code) {
     case "not_found": return { key: "sidebar.forkNotFound" };
     case "unsaved": return { key: "sidebar.forkUnsaved" };
@@ -158,7 +161,7 @@ export async function requestSessionTitle(
 export function worktreeCreateFailure(
   data: { error?: string; code?: string; branch?: string; worktreePath?: string },
   status: number,
-): { key: string; params: { branch: string; path: string } } | { error: string } {
+): { key: MessageKey; params: { branch: string; path: string } } | { error: string } {
   const key = data.code === "branch_in_use" ? "sidebar.worktreeBranchInUse"
     : data.code === "branch_worktree_missing" ? "sidebar.worktreeBranchMissing"
     : null;
@@ -181,6 +184,22 @@ export interface ProjectSessionsDeleteOutcome {
   running: string[];
   /** Why a request failed; the parts sent before it were deleted. */
   error: string | null;
+}
+
+/**
+ * Deletes one session family: the server deletes its subagent sessions with it.
+ * Drafts are kept in this browser's storage: they go with their sessions, only
+ * once the server deleted them. `onDeleted` hears of the root either way.
+ */
+export async function deleteSessionFamily(
+  family: SessionFamily,
+  fetchImpl: typeof fetch,
+  onDeleted?: (sessionId: string) => void,
+): Promise<void> {
+  const session = family.root;
+  const res = await fetchImpl(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
+  if (res.ok) [session, ...family.subagents].forEach((member) => clearDraft(member.id));
+  onDeleted?.(session.id);
 }
 
 /**

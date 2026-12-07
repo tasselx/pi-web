@@ -228,7 +228,8 @@ export type ContextCategoryId =
 
 export interface ContextCategoryItem {
   id: ContextCategoryId;
-  color: string;
+  /** The categorical palette's colour for this slice (not a status colour). */
+  swatch: string;
   estimatedTokens: number;
   /** Scaled token count when provider-reported tokens are available; otherwise equals estimatedTokens. */
   tokens: number;
@@ -295,17 +296,18 @@ export function buildContextBreakdown(params: {
 
   const rawCategories: Array<{
     id: ContextCategoryId;
-    color: string;
+    /** The categorical palette's colour for this slice (not a status colour). */
+    swatch: string;
     estimatedTokens: number;
     alwaysShow: boolean;
   }> = [
-    { id: "system", color: "#3b82f6", estimatedTokens: systemPromptTokens, alwaysShow: true },
-    { id: "tools", color: "#8b5cf6", estimatedTokens: toolsTokens, alwaysShow: true },
-    { id: "compaction", color: "#14b8a6", estimatedTokens: summary.compactionTokens, alwaysShow: false },
-    { id: "user", color: "#10b981", estimatedTokens: summary.userTokens, alwaysShow: true },
-    { id: "assistant", color: "#f59e0b", estimatedTokens: summary.assistantTextTokens, alwaysShow: true },
-    { id: "thinking", color: "#ec4899", estimatedTokens: summary.assistantThinkingTokens, alwaysShow: false },
-    { id: "toolTraffic", color: "#f97316", estimatedTokens: summary.toolTrafficTokens, alwaysShow: true },
+    { id: "system", swatch: "#3b82f6", estimatedTokens: systemPromptTokens, alwaysShow: true },
+    { id: "tools", swatch: "#8b5cf6", estimatedTokens: toolsTokens, alwaysShow: true },
+    { id: "compaction", swatch: "#14b8a6", estimatedTokens: summary.compactionTokens, alwaysShow: false },
+    { id: "user", swatch: "#10b981", estimatedTokens: summary.userTokens, alwaysShow: true },
+    { id: "assistant", swatch: "#f59e0b", estimatedTokens: summary.assistantTextTokens, alwaysShow: true },
+    { id: "thinking", swatch: "#ec4899", estimatedTokens: summary.assistantThinkingTokens, alwaysShow: false },
+    { id: "toolTraffic", swatch: "#f97316", estimatedTokens: summary.toolTrafficTokens, alwaysShow: true },
   ];
 
   const visibleRaw = rawCategories.filter(
@@ -355,7 +357,7 @@ export function buildContextBreakdown(params: {
         : null;
     return {
       id: cat.id,
-      color: cat.color,
+      swatch: cat.swatch,
       estimatedTokens: cat.estimatedTokens,
       tokens,
       shareOfUsed,

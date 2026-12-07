@@ -355,6 +355,7 @@ export function editMcpConfigFile<T>(
       let text: string | undefined;
       let existingMode: number | undefined;
       if (read.ok) {
+        // 开头的 BOM 已在 readResolvedConfigFile() 去掉（与 SDK 的 stripBom() 一致，只去一个）。
         text = read.text;
         existingMode = read.mode;
       } else if (read.code !== "ENOENT") {

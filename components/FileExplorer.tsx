@@ -2,7 +2,7 @@
 
 import { createContext, forwardRef, useContext, useState, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { getFileIcon, FolderIcon } from "./FileIcons";
-import { DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons";
+import { DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MentionPathIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons";
 import { SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
 import {
   encodeFilePathForApi,
@@ -36,7 +36,7 @@ import { createExpandedPathsMemory } from "@/lib/file-tree-expansion";
 import { loadChangesViewMode, saveChangesViewMode, type ChangesViewMode } from "@/lib/sidebar-prefs";
 import { droppedItems } from "@/hooks/useDragDrop";
 import { useI18n } from "@/hooks/useI18n";
-import type { Translate } from "@/lib/i18n/types";
+import type { MessageKey, Translate } from "@/lib/i18n/types";
 import { errorMessage } from "@/lib/errors";
 import { buildAtMentionText } from "@/lib/file-fuzzy";
 import { createFolder, deleteFileEntry, FILE_ENTRY_DRAG_MIME, fileEntryDragData, moveFileEntry } from "@/lib/file-manage-client";
@@ -272,7 +272,7 @@ async function fetchGitStatus(cwd: string, signal: AbortSignal): Promise<GitStat
   return res.json() as Promise<GitStatusResponse>;
 }
 
-const GIT_STATUS_KEYS: Record<GitFileStatusKind, string> = {
+const GIT_STATUS_KEYS: Record<GitFileStatusKind, MessageKey> = {
   modified: "files.modified",
   added: "files.added",
   deleted: "files.deleted",
@@ -282,12 +282,12 @@ const GIT_STATUS_KEYS: Record<GitFileStatusKind, string> = {
 };
 
 const GIT_STATUS_COLORS: Record<GitFileStatusKind, string> = {
-  modified: "#d6a84b",
-  added: "#4ade80",
-  deleted: "#f87171",
+  modified: "var(--warning)",
+  added: "var(--success)",
+  deleted: "var(--danger)",
   renamed: "#60a5fa",
-  untracked: "#4ade80",
-  conflict: "#f87171",
+  untracked: "var(--success)",
+  conflict: "var(--danger)",
 };
 
 function GitStatusBadge({ status, t }: { status: GitFileStatus; t: Translate }) {
@@ -635,7 +635,7 @@ export function TreeNode({
               justifyContent: "center",
             }}
           >
-            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#d6a84b" }} />
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--warning)" }} />
           </span>
         )}
         </span>
@@ -651,7 +651,7 @@ export function TreeNode({
             {onAtMention && !manage?.mobile && (
               <button
                 type="button"
-                className="file-tree-action file-tree-quick-action"
+                className="file-tree-action file-tree-wide-action file-tree-quick-action"
                 onClick={(e) => {
                   e.stopPropagation();
                   onAtMention(getRelativeFilePath(node.fullPath, cwd), node.isDir);
@@ -659,7 +659,7 @@ export function TreeNode({
                 title={t("files.insertPath")}
                 aria-label={t("files.insertPath")}
               >
-                <MentionIcon size={13} />
+                <MentionPathIcon />
               </button>
             )}
             {manage && (
@@ -698,7 +698,7 @@ export function TreeNode({
         >
           <span style={{ wordBreak: "break-all" }}>{t("files.outsideLink", { target: pendingLinkTarget })}</span>
           {node.outsideLinkEncloses && (
-            <span style={{ color: "#f59e0b" }}>{t("files.outsideLinkEncloses")}</span>
+            <span style={{ color: "var(--warning)" }}>{t("files.outsideLinkEncloses")}</span>
           )}
           <button
             type="button"
@@ -722,7 +722,7 @@ export function TreeNode({
             {t("files.allowOutsideLink")}
           </button>
           {allowLinkError && (
-            <span role="alert" style={{ color: "#f87171", wordBreak: "break-word" }}>{allowLinkError}</span>
+            <span role="alert" style={{ color: "var(--danger)", wordBreak: "break-word" }}>{allowLinkError}</span>
           )}
         </div>
       )}
@@ -757,7 +757,7 @@ export function TreeNode({
             </div>
           )}
           {loadError && (
-            <div role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14, paddingRight: 8, paddingTop: 3, paddingBottom: 3, fontSize: 11, color: "#f87171", wordBreak: "break-word" }}>
+            <div role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14, paddingRight: 8, paddingTop: 3, paddingBottom: 3, fontSize: 11, color: "var(--danger)", wordBreak: "break-word" }}>
               {loadError}
             </div>
           )}
@@ -858,7 +858,7 @@ function ChangeRow({
         <button
           type="button"
           // Its only action: shown without hover too, where there is none.
-          className="file-tree-action file-tree-change-mention"
+          className="file-tree-action file-tree-wide-action file-tree-change-mention"
           onClick={(e) => {
             e.stopPropagation();
             onAtMention(rel, false);
@@ -866,7 +866,7 @@ function ChangeRow({
           title={t("files.insertPath")}
           aria-label={t("files.insertPath")}
         >
-          <MentionIcon size={13} />
+          <MentionPathIcon />
         </button>
       )}
     </div>
@@ -1777,7 +1777,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         {hasSearchQuery && (
           <div style={{ paddingTop: 3 }}>
             {searchLoading && <div role="status" style={{ padding: "6px 2px", fontSize: 10, color: "var(--text-dim)" }}>{t("sidebar.searchingFiles")}</div>}
-            {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: 10, color: "#f87171" }}>{t("i18n.networkError")}</div>}
+            {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: 10, color: "var(--danger)" }}>{t("i18n.networkError")}</div>}
             {!searchLoading && !searchError && searchPaths.length === 0 && <div style={{ padding: "6px 2px", fontSize: 10, color: "var(--text-dim)" }}>{t("sidebar.noMatchingFiles")}</div>}
             {!searchLoading && !searchError && searchPaths.length > 0 && (
               <div>
@@ -1872,7 +1872,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           {loading ? (
             <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>{t("files.loading")}</div>
           ) : error ? (
-            <div style={{ padding: "8px 12px", fontSize: 11, color: "#f87171" }}>{error}</div>
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--danger)" }}>{error}</div>
           ) : (
             <NewFolderRow directory={cwd} depth={0} />
           )}

@@ -1,0 +1,469 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { agentStatusUrl, sendAgentCommand } from "@/lib/agent-client";
+import { missingCwdFromBody } from "@/lib/missing-cwd";
+import type { NoticeType } from "@/lib/notice-queue";
+import {
+  availableRecentModels,
+  readRecentModels,
+  recentThinkingLevelFor,
+  recordRecentModel,
+  restorableThinkingLevel,
+  type RecentModel,
+} from "@/lib/recent-models";
+
+// The model and reasoning level of a chat, as its selectors show and change them: the
+// folder's model list (with pi's `enabledModels` scope and the "all" list behind it), a
+// fresh composer's picks and the defaults it starts from, an open session's live model,
+// a switch in flight, and the saved defaults the selectors' star writes. useAgentSession
+// owns the session; it tells this hook what a session read or start found
+// (`syncLiveModel`, `applySessionRead`, `applyNewSessionStartState`), and reads the
+// composer's picks (`newSessionModelOverrideRef`, `thinkingLevelOverrideRef`) to start one.
+
+export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ConcreteThinkingLevel = Exclude<ThinkingLevelOption, "auto">;
+
+/**
+ * What a fresh composer was told to use instead of the automatic choice. The
+ * bar above it moves the composer to another folder by remounting it; these
+ * go along with the draft. (The tool preset needs no carrying: a pick is the
+ * browser's preference, which every fresh composer starts from.)
+ */
+export interface NewSessionChoices {
+  model: { provider: string; modelId: string } | null;
+  thinkingLevel: ConcreteThinkingLevel | null;
+}
+
+export function asConcreteThinkingLevel(value?: string | null): ConcreteThinkingLevel | null {
+  if (!value || value === "auto") return null;
+  return value as ConcreteThinkingLevel;
+}
+
+export type SelectedModel = { provider: string; modelId: string };
+export type ModelEntry = { id: string; name: string; provider: string; providerName: string };
+export type ModelsResponse = {
+  models: Record<string, string>;
+  modelList?: ModelEntry[];
+  defaultModel?: SelectedModel | null;
+  defaultThinkingLevel?: string | null;
+  savedDefaultThinkingLevel?: string | null;
+  thinkingLevels?: Record<string, string[]>;
+  thinkingLevelMaps?: Record<string, Record<string, string | null>>;
+  thinkingLevelPins?: Record<string, string>;
+  modelError?: string;
+  modelScopeWarnings?: string[];
+  isScoped?: boolean;
+  /** The asked folder is gone and the list came from the repo its worktree branched from (#1891). */
+  missingCwd?: string;
+};
+
+// Retry temporary model-list failures without requiring a page refresh.
+const MODELS_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** What a session's live state says of its model. */
+interface LiveModelState {
+  model?: { provider: string; id: string };
+  thinkingLevel?: string;
+}
+
+export interface SessionModelsOptions {
+  isNew: boolean;
+  session: { id: string; cwd: string } | null | undefined;
+  newSessionCwd: string | null | undefined;
+  /** The session as last read: its model, reasoning level, and whether it has messages yet. */
+  context: { model?: SelectedModel | null; thinkingLevel?: string; messageCount: number } | undefined;
+  initialChoices: NewSessionChoices | null;
+  modelsRefreshKey: number | undefined;
+  onNewSessionChoicesChange: ((choices: NewSessionChoices) => void) | undefined;
+  addNotice: (notice: { id?: string; message: string; type?: NoticeType }) => void;
+  // The session's own state, which a switch reads and waits on.
+  sessionIdRef: MutableRefObject<string | null>;
+  ensuringNewSessionRef: MutableRefObject<Promise<string | null> | null>;
+  agentRunningRef: MutableRefObject<boolean>;
+  bashRunningRef: MutableRefObject<boolean>;
+  sessionHookMountedRef: MutableRefObject<boolean>;
+  /** useAgentSession's loadSession, defined after this hook runs. */
+  loadSessionRef: MutableRefObject<(sid: string, showLoading?: boolean, includeState?: boolean) => Promise<unknown>>;
+}
+
+export function useSessionModels(options: SessionModelsOptions) {
+  const {
+    isNew, session, newSessionCwd, context, initialChoices, modelsRefreshKey, onNewSessionChoicesChange, addNotice,
+    sessionIdRef, ensuringNewSessionRef, agentRunningRef, bashRunningRef, sessionHookMountedRef, loadSessionRef,
+  } = options;
+  const loadSession = useCallback(
+    (sid: string, showLoading?: boolean, includeState?: boolean) => loadSessionRef.current(sid, showLoading, includeState),
+    [loadSessionRef],
+  );
+
+  const [modelNames, setModelNames] = useState<Record<string, string>>({});
+  const [modelList, setModelList] = useState<ModelEntry[]>([]);
+  const [modelError, setModelError] = useState<string | null>(null);
+  // The session's or composer's folder, once a route said it no longer exists (#1422).
+  // Kept apart by source: a model list read from a removed worktree's main repo
+  // succeeds, and must not clear what a refused prompt reported.
+  const [modelsMissingCwd, setModelsMissingCwd] = useState<string | null>(null);
+  const [modelScopeWarnings, setModelScopeWarnings] = useState<string[]>([]);
+  const [isModelScopeActive, setIsModelScopeActive] = useState(false);
+  // Every available model, fetched only when the selector switches to "all" or the
+  // shown model is outside the scope; null until then and after each loadModels.
+  const [allModelList, setAllModelList] = useState<ModelEntry[] | null>(null);
+  const allModelsLoadRef = useRef<object | null>(null);
+  const [modelThinkingLevels, setModelThinkingLevels] = useState<Record<string, string[]>>({});
+  const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>({});
+  const [newSessionModel, setNewSessionModel] = useState<SelectedModel | null>(() => initialChoices?.model ?? null);
+  const [newSessionDefaultModel, setNewSessionDefaultModel] = useState<SelectedModel | null>(null);
+  const [newSessionThinkingLevel, setNewSessionThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => initialChoices?.thinkingLevel ?? null);
+  const [newSessionDefaultThinkingLevel, setNewSessionDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
+  // 浏览器里记下的“最近使用”原始列表（含当前工作区选不到的）；给界面的是 availableRecentModels() 过滤后的。
+  const [recentModels, setRecentModels] = useState<RecentModel[]>([]);
+  const [currentThinkingOverride, setCurrentThinkingOverride] = useState<ConcreteThinkingLevel | null>(null);
+  const [liveThinkingLevel, setLiveThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
+  const [currentModelOverride, setCurrentModelOverride] = useState<{ provider: string; modelId: string } | null>(null);
+  const [liveModel, setLiveModel] = useState<{ provider: string; modelId: string } | null>(null);
+  const [pendingModel, setPendingModel] = useState<{ provider: string; modelId: string } | null>(null);
+  const [modelSwitching, setModelSwitching] = useState(false);
+  const newSessionModelOverrideRef = useRef<SelectedModel | null>(initialChoices?.model ?? null);
+  const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel | null>(initialChoices?.thinkingLevel ?? null);
+  const thinkingLevelPinsRef = useRef<Record<string, string>>({});
+  const defaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(null);
+  // 新会话没手动选时的起点：最近使用里该工作区选得到的第一条（loadModels 算出）。它不是用户的
+  // “明确选择”，所以不进 newSessionModelOverrideRef / NewSessionChoices——换工作区时按新工作区的列表重算。
+  const recentStartRef = useRef<RecentModel | null>(null);
+  const modelSwitchPendingRef = useRef(false);
+
+  useEffect(() => {
+    if (isNew) onNewSessionChoicesChange?.({ model: newSessionModel, thinkingLevel: newSessionThinkingLevel });
+  }, [isNew, newSessionModel, newSessionThinkingLevel, onNewSessionChoicesChange]);
+
+  const currentModel = currentModelOverride ?? liveModel ?? context?.model ?? pendingModel ?? null;
+  const displayModel = isNew
+    ? (newSessionModel ?? newSessionDefaultModel)
+    : currentModel ?? (context?.messageCount === 0 ? newSessionDefaultModel : null);
+  const contextThinkingLevel = asConcreteThinkingLevel(
+    context?.thinkingLevel && context.thinkingLevel !== "off"
+      ? context.thinkingLevel
+      : null,
+  );
+  const currentThinkingLevel = currentThinkingOverride ?? liveThinkingLevel ?? contextThinkingLevel;
+  const displayThinkingLevel = isNew
+    ? (newSessionThinkingLevel ?? newSessionDefaultThinkingLevel)
+    : currentThinkingLevel ?? (context?.messageCount === 0 ? newSessionDefaultThinkingLevel : null);
+
+  const syncLiveModel = useCallback((state?: LiveModelState) => {
+    setLiveModel(state?.model
+      ? { provider: state.model.provider, modelId: state.model.id }
+      : null);
+    if (state?.thinkingLevel !== undefined) {
+      setLiveThinkingLevel(asConcreteThinkingLevel(state.thinkingLevel));
+    }
+  }, []);
+
+  /**
+   * A session read was applied: a switch still in flight keeps its model, the reasoning
+   * level override goes, and without the live state the read's own level shows.
+   */
+  const applySessionRead = useCallback((readThinkingLevel: string | null | undefined) => {
+    setCurrentModelOverride((current) => modelSwitchPendingRef.current ? current : null);
+    setCurrentThinkingOverride(null);
+    if (readThinkingLevel && readThinkingLevel !== "off") {
+      setLiveThinkingLevel(asConcreteThinkingLevel(readThinkingLevel));
+    }
+  }, []);
+
+  // The model and reasoning level a fresh composer's session started with, unless the user
+  // picked others since `selectedModel` / `selectedThinkingLevel` were read.
+  const applyNewSessionStartState = useCallback((
+    state: { model?: SelectedModel | null; thinkingLevel?: string },
+    selectedModel: SelectedModel | null,
+    selectedThinkingLevel: ConcreteThinkingLevel | null,
+  ) => {
+    if (state.model && newSessionModelOverrideRef.current === selectedModel) {
+      setPendingModel(state.model);
+      if (!selectedModel) setNewSessionDefaultModel(state.model);
+    }
+    if (state.thinkingLevel && thinkingLevelOverrideRef.current === selectedThinkingLevel) {
+      setLiveThinkingLevel(asConcreteThinkingLevel(state.thinkingLevel));
+      if (!selectedThinkingLevel) {
+        setNewSessionDefaultThinkingLevel(asConcreteThinkingLevel(state.thinkingLevel));
+      }
+    }
+  }, []);
+
+  // 返回切换有没有生效：选“最近使用”的一行要接着恢复推理级别，换模型失败时不该动当前模型的级别。
+  const handleModelChange = useCallback(async (provider: string, modelId: string): Promise<boolean> => {
+    if (isNew) {
+      const selectedModel = { provider, modelId };
+      newSessionModelOverrideRef.current = selectedModel;
+      setNewSessionModel(selectedModel);
+      setPendingModel(selectedModel);
+      // 默认级别跟着当前模型走，手动选过级别也一样：之后选回“自动”，落在这个模型的级别上，
+      // 而不是上一个模型的（否则最近使用里“自动”的那行会显示成上一个模型的级别）。
+      const pinned = thinkingLevelPinsRef.current[`${provider}/${modelId}`];
+      // 选回最近使用的起点模型时沿用它当时的推理级别，其余模型按 pin / 默认级别。
+      setNewSessionDefaultThinkingLevel(
+        asConcreteThinkingLevel(recentThinkingLevelFor(recentStartRef.current, selectedModel))
+          ?? asConcreteThinkingLevel(pinned)
+          ?? defaultThinkingLevelRef.current,
+      );
+      const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
+      if (!sid) return true;
+      try {
+        await sendAgentCommand(sid, { type: "set_model", provider, modelId });
+      } catch (e) {
+        console.error("Failed to set model:", e);
+      }
+      return true;
+    }
+    const sid = sessionIdRef.current;
+    if (!sid || modelSwitchPendingRef.current) return false;
+    const target = { provider, modelId };
+    const previousOverride = currentModelOverride;
+    modelSwitchPendingRef.current = true;
+    setCurrentModelOverride(target);
+    setModelSwitching(true);
+    // A switch during a run applies from the run's next model request, as the
+    // reasoning level does. Reading the file then would swap the run's messages
+    // under the stream, so take the model and level from the live state; the
+    // run's end reads the file.
+    const midRun = agentRunningRef.current || bashRunningRef.current;
+    const syncLiveState = async () => {
+      const res = await fetch(agentStatusUrl(sid)).catch(() => null);
+      const d = res?.ok ? await res.json().catch(() => null) as { state?: LiveModelState } | null : null;
+      if (d?.state && sessionHookMountedRef.current && sessionIdRef.current === sid) syncLiveModel(d.state);
+    };
+    try {
+      const selected = await sendAgentCommand<{ provider: string; id: string }>(sid, { type: "set_model", provider, modelId });
+      setLiveModel({ provider: selected.provider, modelId: selected.id });
+      modelSwitchPendingRef.current = false;
+      if (midRun) {
+        setCurrentModelOverride(null);
+        await syncLiveState();
+      } else {
+        // Pi persists model_change synchronously. Reload the canonical session so
+        // the model, thinking level, and active leaf all advance together.
+        await loadSession(sid);
+      }
+      // 本 fork：返回切换是否生效，“最近使用”据此决定要不要接着恢复推理级别。
+      return true;
+    } catch (e) {
+      console.error("Failed to set model:", e);
+      modelSwitchPendingRef.current = false;
+      setCurrentModelOverride(previousOverride);
+      addNotice({
+        type: "error",
+        message: `Failed to switch model: ${e instanceof Error ? e.message : String(e)}`,
+      });
+      // A failed response can still follow a server-side write (for example, a
+      // dropped connection), so let the server settle the displayed model.
+      if (midRun) await syncLiveState();
+      else await loadSession(sid, false, true);
+      return false;
+    } finally {
+      modelSwitchPendingRef.current = false;
+      setModelSwitching(false);
+    }
+  }, [addNotice, currentModelOverride, isNew, loadSession, setNewSessionModel, syncLiveModel, agentRunningRef, bashRunningRef, ensuringNewSessionRef, sessionHookMountedRef, sessionIdRef]);
+
+  const loadModels = useCallback(async (signal?: AbortSignal) => {
+    const modelCwd = newSessionCwd ?? session?.cwd ?? "";
+    const modelsUrl = modelCwd ? `/api/models?cwd=${encodeURIComponent(modelCwd)}` : "/api/models";
+    let d: ModelsResponse;
+    let cwdGone: string | null = null;
+    try {
+      const res = await fetch(modelsUrl, signal ? { signal } : undefined);
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const body: unknown = await res.json();
+          if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
+            detail = body.error;
+          }
+          cwdGone = missingCwdFromBody(body);
+        } catch (e) {
+          if (e instanceof DOMException && e.name === "AbortError") throw e;
+          // Non-JSON error responses fall back to the HTTP status.
+        }
+        throw new Error(detail || `Failed to load models (HTTP ${res.status})`);
+      }
+      d = await res.json() as ModelsResponse;
+      signal?.throwIfAborted();
+    } catch (e) {
+      if (!signal?.aborted && !(e instanceof DOMException && e.name === "AbortError")) {
+        // A moved or deleted project folder is not a model problem (#1422).
+        setModelsMissingCwd(cwdGone);
+        setModelError(cwdGone ? null : e instanceof Error ? e.message : String(e));
+      }
+      throw e;
+    }
+    setModelsMissingCwd(typeof d.missingCwd === "string" && d.missingCwd ? d.missingCwd : null);
+    setModelNames(d.models);
+    setModelError(d.modelError ?? null);
+    setModelScopeWarnings(d.modelScopeWarnings ?? []);
+    setIsModelScopeActive(Boolean(d.isScoped));
+    // The maps below replace the ones loadAllModels merged into: load that list again.
+    setAllModelList(null);
+    allModelsLoadRef.current = null;
+    setModelThinkingLevels(d.thinkingLevels ?? {});
+    setModelThinkingLevelMaps(d.thinkingLevelMaps ?? {});
+    const nextModelList = d.modelList ?? [];
+    setModelList(nextModelList);
+    // 最近使用：浏览器里的记录，以及新 composer 该默认选中的那一条（该工作区选得到的第一条）。
+    // 已经为它起了会话（ensure_session）时不再套用：会话实际启动的模型以服务端响应为准。
+    const recents = readRecentModels(nextModelList, d.thinkingLevels);
+    setRecentModels(recents.recent);
+    const freshComposer = isNew && !sessionIdRef.current;
+    const recentStart = freshComposer ? recents.start : null;
+    recentStartRef.current = recentStart;
+    const displayDefaultModel = d.defaultModel
+      ? nextModelList.find((m) => m.id === d.defaultModel?.modelId && m.provider === d.defaultModel?.provider)
+      : undefined;
+    const defaultStartModel: SelectedModel | null = recentStart
+      ? { provider: recentStart.provider, modelId: recentStart.modelId }
+      : displayDefaultModel ? { provider: displayDefaultModel.provider, modelId: displayDefaultModel.id } : null;
+    if (!isNew || !sessionIdRef.current) {
+      setNewSessionDefaultModel(defaultStartModel);
+    }
+    thinkingLevelPinsRef.current = d.thinkingLevelPins ?? {};
+    defaultThinkingLevelRef.current = asConcreteThinkingLevel(d.defaultThinkingLevel);
+    if (freshComposer) {
+      // A picked model this folder does not offer (one carried over from the
+      // composer this one replaced, or since scoped out) goes back to automatic.
+      // An empty list offers nothing to compare with (a failed load answers
+      // with one): the pick stays. An active scope does not wipe out an
+      // intentionally selected unscoped model.
+      const picked = newSessionModelOverrideRef.current;
+      const kept = picked && (nextModelList.length === 0
+        || Boolean(d.isScoped)
+        || nextModelList.some((m) => m.provider === picked.provider && m.id === picked.modelId));
+      if (picked && !kept) {
+        newSessionModelOverrideRef.current = null;
+        setNewSessionModel(null);
+      }
+      // The first listed model is not necessarily the runtime's automatic choice.
+      // An `enabledModels` pattern may pin a thinking level (`anthropic/*:high`).
+      // Like pi, apply it to the model a new session starts with.
+      const startModel = kept ? picked : defaultStartModel;
+      const pinned = startModel && d.thinkingLevelPins?.[`${startModel.provider}/${startModel.modelId}`];
+      // 起点模型沿用它最近使用时的推理级别，其次是 pin，再其次是默认级别。手动选过级别时也照算：
+      // 显示的是手动级别，但之后选回“自动”要落在这个起点模型的级别上，不是上一个工作区的。
+      setNewSessionDefaultThinkingLevel(
+        asConcreteThinkingLevel(recentThinkingLevelFor(recentStart, startModel))
+          ?? asConcreteThinkingLevel(pinned)
+          ?? defaultThinkingLevelRef.current,
+      );
+    }
+  }, [isNew, newSessionCwd, session?.cwd, sessionIdRef]);
+
+  // pi's /model "all" scope: names and reasoning levels of models outside
+  // `enabledModels` join the maps, so a picked unscoped model shows them too.
+  const loadAllModels = useCallback(() => {
+    if (allModelsLoadRef.current) return;
+    const load = {};
+    allModelsLoadRef.current = load;
+    const modelCwd = newSessionCwd ?? session?.cwd ?? "";
+    fetch(`/api/models?scope=all${modelCwd ? `&cwd=${encodeURIComponent(modelCwd)}` : ""}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Failed to load models (HTTP ${res.status})`);
+        const d = await res.json() as ModelsResponse;
+        if (allModelsLoadRef.current !== load) return;
+        setModelNames((prev) => ({ ...d.models, ...prev }));
+        setModelThinkingLevels((prev) => ({ ...d.thinkingLevels, ...prev }));
+        setModelThinkingLevelMaps((prev) => ({ ...d.thinkingLevelMaps, ...prev }));
+        setAllModelList(d.modelList ?? []);
+      })
+      .catch((e) => {
+        if (allModelsLoadRef.current !== load) return;
+        allModelsLoadRef.current = null;
+        addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      });
+  }, [addNotice, newSessionCwd, session?.cwd]);
+
+  useEffect(() => {
+    if (!isModelScopeActive || !displayModel || allModelList) return;
+    if (modelList.some((m) => m.provider === displayModel.provider && m.id === displayModel.modelId)) return;
+    loadAllModels();
+  }, [allModelList, displayModel, isModelScopeActive, loadAllModels, modelList]);
+
+  const handleThinkingLevelChange = useCallback(async (level: ThinkingLevelOption) => {
+    if (level === "auto") {
+      thinkingLevelOverrideRef.current = null;
+      setNewSessionThinkingLevel(null);
+      setCurrentThinkingOverride(null);
+      return;
+    }
+    if (isNew) {
+      thinkingLevelOverrideRef.current = level;
+      setNewSessionThinkingLevel(level);
+    } else {
+      setCurrentThinkingOverride(level);
+    }
+    const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "set_thinking_level", level });
+      if (sessionHookMountedRef.current && sessionIdRef.current === sid) {
+        setLiveThinkingLevel(level);
+        setCurrentThinkingOverride(null);
+      }
+    } catch (e) {
+      console.error("Failed to set thinking level:", e);
+      setCurrentThinkingOverride(null);
+    }
+  }, [isNew, ensuringNewSessionRef, sessionHookMountedRef, sessionIdRef]);
+
+  // 服务端收下提示词后，把这次实际用的 模型 + 推理级别 记成“最近使用”。
+  const recordUsedModel = useCallback((provider: string, modelId: string, level: ConcreteThinkingLevel | null) => {
+    setRecentModels(recordRecentModel({ provider, modelId, thinkingLevel: level }));
+  }, []);
+
+  // “最近使用”的一行：先换模型，再恢复它当时的推理级别（当时是自动，或该模型已不支持它 → 自动）。
+  // 同一个模型只差推理级别的一行不再换一次模型：set_model 会往会话文件多写一条 model_change。
+  // 换模型没成功（失败，或上一次切换还没完）就不碰推理级别，免得改到没换掉的那个模型身上。
+  const handleSelectRecentModel = useCallback(async (entry: RecentModel) => {
+    const sameModel = displayModel?.provider === entry.provider && displayModel.modelId === entry.modelId;
+    if (!sameModel && !(await handleModelChange(entry.provider, entry.modelId))) return;
+    await handleThinkingLevelChange(
+      asConcreteThinkingLevel(restorableThinkingLevel(entry, modelThinkingLevels)) ?? "auto",
+    );
+  }, [displayModel, handleModelChange, handleThinkingLevelChange, modelThinkingLevels]);
+
+  // 给模型选择器的“最近使用”：只留当前工作区的模型列表里还选得到的。
+  const availableRecents = useMemo(
+    () => availableRecentModels(recentModels, modelList),
+    [recentModels, modelList],
+  );
+
+  // Load the model list with bounded retries; loadModels exposes each failure.
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await loadModels(controller.signal);
+          return;
+        } catch (e) {
+          if (controller.signal.aborted) return;
+          if (e instanceof DOMException && e.name === "AbortError") return;
+          if (attempt >= MODELS_RETRY_DELAYS_MS.length) return;
+          await delay(MODELS_RETRY_DELAYS_MS[attempt]);
+          if (controller.signal.aborted) return;
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [loadModels, modelsRefreshKey]);
+
+  return {
+    modelNames, modelList, modelError, modelsMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList,
+    modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, newSessionThinkingLevel,
+    newSessionDefaultModel, currentModel, displayModel, displayThinkingLevel, modelSwitching, recentModels: availableRecents,
+    newSessionModelOverrideRef, thinkingLevelOverrideRef,
+    setPendingModel, syncLiveModel, applySessionRead, applyNewSessionStartState,
+    loadModels, loadAllModels, handleModelChange, handleThinkingLevelChange, handleSelectRecentModel, recordUsedModel,
+    recentStartRef,
+  };
+}

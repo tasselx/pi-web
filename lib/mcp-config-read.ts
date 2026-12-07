@@ -277,12 +277,13 @@ function readProjectFile(cwd: string, allowedRoots: Set<string>): { info: McpCon
 
 /** The file's `mcpServers` entries, parsed as the SDK's `loadMcpConfig()` parses them. */
 function parseConfigText(info: McpConfigFileInfo, text: string): [name: string, value: unknown][] {
+  // 开头的 BOM 已在 readResolvedConfigFile() 去掉（与 SDK 的 stripBom() 一致，只去一个）。
+  const source = text;
   let parsed: unknown;
   try {
-    // BOM 已在 readResolvedConfigFile() 去掉（SDK 1.4.0 同样先去 BOM 再解析），这里直接解析。
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(source);
   } catch (error) {
-    problem(info, "unparsable", jsonErrorMessage(error, text));
+    problem(info, "unparsable", jsonErrorMessage(error, source));
     return [];
   }
   if (!isRecord(parsed) || (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))) {
@@ -315,6 +316,8 @@ function readAuthState(agentDir: string): McpAuthState | undefined {
   const state: McpAuthState = new Map();
   if (!existsSync(path)) return state;
   try {
+    // No byte-order mark is stripped: the SDK's credential store strips none,
+    // so it cannot read a file with one, and the state stays unknown.
     const text = readFileSync(path, "utf8");
     if (!text.trim()) return state;
     const parsed: unknown = JSON.parse(text);

@@ -17,8 +17,10 @@ const { enLocale } = await jiti.import("@/lib/i18n/messages/en.ts");
 const { zhCNLocale } = await jiti.import("@/lib/i18n/messages/zh-CN.ts");
 const { interpolateMessage } = await jiti.import("@/lib/i18n/format.ts");
 const panelSource = await readFile(new URL("./DebugPanel.tsx", import.meta.url), "utf8");
+const panelCss = await readFile(new URL("../app/debug-panel.css", import.meta.url), "utf8");
 const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
-const sidebarSource = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
+// The sidebar's running poll (hooks/useSessionCatalog.ts).
+const catalogSource = await readFile(new URL("../hooks/useSessionCatalog.ts", import.meta.url), "utf8");
 
 const h = React.createElement;
 const SECOND = 1000;
@@ -422,11 +424,11 @@ test("a session row: up to three SSE and one Provider badge, then counts; this p
     "</span>",
   ].join(""));
   // A wide panel's two columns leave the list narrow: the title keeps room, the badges wrap.
-  const wide = panelSource.slice(0, panelSource.indexOf("@container debug-panel (max-width: 520px)"));
+  const wide = panelCss.slice(0, panelCss.indexOf("@container debug-panel (max-width: 520px)"));
   assert.match(wide, /\.debug-row \{[^}]*grid-template-columns: 14px minmax\(96px, 1fr\) auto 104px;/);
   assert.match(wide, /\.debug-row-badges \{[^}]*flex-wrap: wrap;\s*justify-content: flex-end;/);
   // A narrow panel puts them on a line of their own under the title, which keeps its width.
-  const narrow = panelSource.slice(panelSource.indexOf("@container debug-panel (max-width: 520px)"));
+  const narrow = panelCss.slice(panelCss.indexOf("@container debug-panel (max-width: 520px)"));
   assert.match(narrow, /\.debug-row \{\s*grid-template-columns: 14px minmax\(0, 1fr\) 64px;/);
   assert.match(narrow, /\.debug-row-badges \{\s*grid-column: 2 \/ -1;\s*grid-row: 2;\s*flex-wrap: wrap;/);
 });
@@ -449,7 +451,7 @@ test("the meter's slots say what holds them: SSE, File, Term; a connecting one d
     "debug-slot is-empty: ",
   ]);
   assert.match(meter, /title="Terminal · app · connecting · opened 1× · 0 errors · 30s ago">Term</);
-  assert.match(panelSource, /\.debug-slot\.is-empty \{\s*border: 1px dotted var\(--border\);/);
+  assert.match(panelCss, /\.debug-slot\.is-empty \{\s*border: 1px dotted var\(--border\);/);
   // The words follow the language; "SSE" stays as it is.
   const zh = (key, params) => interpolateMessage(zhCNLocale.messages[key], params);
   const zhHtml = render({ page: page({ sources }), t: zh });
@@ -476,8 +478,8 @@ test("sessions on the server: grouped by project, the chat's first and not repea
   assert.match(current, /<span class="debug-row-status"><span class="debug-status" role="img" aria-label="alive"/);
   assert.match(current, /aria-label="SSE: 2 \(this page 1, other page 1\)"/);
   assert.match(current, /<\/div><div class="debug-detail"><div class="debug-detail-line"><span class="debug-detail-id">s1<\/span>/);
-  assert.match(panelSource, /\.debug-row\.has-detail \{\s*border-radius: 4px 4px 0 0;/);
-  assert.match(panelSource, /\.debug-row\.is-current::before \{\s*content: "";\s*position: absolute;\s*top: 5px;\s*left: 0;\s*width: 3px;\s*height: 14px;/);
+  assert.match(panelCss, /\.debug-row\.has-detail \{\s*border-radius: 4px 4px 0 0;/);
+  assert.match(panelCss, /\.debug-row\.is-current::before \{\s*content: "";\s*position: absolute;\s*top: 5px;\s*left: 0;\s*width: 3px;\s*height: 14px;/);
   assert.match(list, /<span class="session-tree-awaiting" role="img" aria-label="awaiting input" title="awaiting input"><\/span>/, "the sidebar's awaiting dot");
   assert.match(list, /<span class="debug-status is-accent" title="running"><svg[^>]*class="sidebar-spin"/, "the sidebar's spinner");
   assert.match(list, /<span class="debug-status-ring is-closing"><\/span>/);
@@ -631,9 +633,9 @@ test("a session closing after Stop carries a stop square, not the amber alone", 
   const shape = (html) => html.replace(/ class="[^"]*"/g, "").replace(/ title="[^"]*"/g, "");
   assert.notEqual(shape(forced), shape(normal));
   // Kept at every width: the narrow rules hide the bar, never the square.
-  const narrow = panelSource.slice(panelSource.indexOf("@container debug-panel (max-width: 520px)"));
+  const narrow = panelCss.slice(panelCss.indexOf("@container debug-panel (max-width: 520px)"));
   assert.doesNotMatch(narrow, /debug-row-forced/);
-  assert.match(panelSource, /\.debug-status-ring\.is-none \{\s*border-style: dotted;\s*border-color: var\(--text-dim\);/, "the no-wrapper ring is visible");
+  assert.match(panelCss, /\.debug-status-ring\.is-none \{\s*border-style: dotted;\s*border-color: var\(--text-dim\);/, "the no-wrapper ring is visible");
 });
 
 test("the sparklines draw the poll samples against the 5 s timeout", () => {
@@ -651,7 +653,7 @@ test("the sparklines draw the poll samples against the 5 s timeout", () => {
   const labels = ariaLabels(html);
   assert.ok(labels.includes("3 answers · median 41 ms · max 1s"), labels.join("\n"));
   // The values line up on the right, in ms in every language.
-  assert.match(panelSource, /\.debug-measures > \.debug-value \{\s*justify-self: end;\s*text-align: right;/);
+  assert.match(panelCss, /\.debug-measures > \.debug-value \{\s*justify-self: end;\s*text-align: right;/);
   assert.equal(zhCNLocale.messages["debug.duration.ms"], "{count} ms");
   assert.ok(labels.includes("40 polls · 1 failed · not yet"));
   // A faint baseline under the bars, the chart's full width: a few short answers are no dashed line.
@@ -680,13 +682,14 @@ test("without a chat or with a reader that throws, the panel says so and still s
 });
 
 test("the panel keeps to the theme and to Safari 16.2: tokens, the three state colors, no :has or nesting", () => {
-  const colors = new Set((panelSource.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).map((color) => color.toLowerCase()));
-  assert.deepEqual([...colors].sort(), ["#16a34a", "#d97706", "#ef4444"]);
+  // No literal colors: the three state tones are the theme's status tokens.
+  assert.deepEqual((panelSource + panelCss).match(/#[0-9a-fA-F]{3,8}\b/g) ?? [], []);
+  assert.match(panelCss, /--dbg-ok: var\(--success\);\s*--dbg-warn: var\(--warning\);\s*--dbg-err: var\(--danger\);/);
   assert.doesNotMatch(panelSource, /AbortSignal\.(any|timeout)|\(\?<[=!]/, "Safari 16.2");
-  const css = panelSource.slice(panelSource.indexOf("const DEBUG_PANEL_CSS"));
+  const css = panelCss;
   assert.doesNotMatch(css, /:has\(|&|transition/);
   // Rules are flat: only the container queries hold rules inside braces.
-  const outside = css.replace(/@container debug-panel \(max-width: \d+px\) \{[^]*?\n {2}\}\n/g, "");
+  const outside = css.replace(/@container debug-panel \(max-width: \d+px\) \{[^]*?\n\}\n/g, "");
   // Three columns on a wide panel, each but the page's capped; the sessions under the server's
   // pages on a narrower one (its height going to their row); one above the other on a phone.
   assert.match(css, /\.debug-cols \{\s*display: grid;\s*grid-template-areas: "page server sessions";\s*grid-template-columns: minmax\(320px, max-content\) minmax\(340px, 480px\) minmax\(360px, 560px\);/);
@@ -769,7 +772,7 @@ test("Escape with focus in the panel gives it back to the Debug button, after th
 });
 
 test("the sidebar's running poll records its request alone, not the session-list reload after it", () => {
-  const poll = between(sidebarSource, "const poll = async () => {", "const onVisibilityChange = () => {");
+  const poll = between(catalogSource, "const poll = async () => {", "const onVisibilityChange = () => {");
   const json = poll.indexOf("await res.json()");
   const answered = poll.indexOf("answeredAt = Date.now();");
   assert.ok(json !== -1 && answered > json, "after the answer is read");
@@ -784,11 +787,10 @@ test("the narrow phone's more overlay scrolls the buttons it cannot fit instead 
   assert.match(overlay, /overflowX: "auto",\s*overflowY: "hidden",\s*scrollbarWidth: "none",/);
 });
 
-test("AppShell keeps the chat's reader in a ref and the panel open across session switches", () => {
-  const register = between(shellSource, "const handleDebugSnapshotReaderChange = useCallback(", "}, []);");
-  assert.match(register, /debugSnapshotReaderRef\.current = reader;/);
-  assert.doesNotMatch(register, /\bset[A-Z]\w*\(/, "registering renders nothing");
-  assert.match(shellSource, /onDebugSnapshotReaderChange=\{handleDebugSnapshotReaderChange\}/);
+test("AppShell reads the chat's reader through its toolbar feed and keeps the panel open across session switches", () => {
+  // Registering the reader renders nothing: lib/chat-toolbar-feed.test.mjs.
+  assert.match(shellSource, /onToolbarFeed=\{handleToolbarFeed\}/);
+  assert.match(shellSource, /readerRef=\{debugSnapshotReaderRef\}/);
   assert.match(shellSource, /<DebugPanelBoundary fallback=\{translate\("debug\.failed"\)\}>\s*<DebugPanel\s/);
   assert.match(shellSource, /useEffect\(\(\) => \{\s*startPageVisibilityTracking\(\);\s*\}, \[\]\);/);
   for (const [name, next] of [["handleCwdChange", "handleSelectSession"], ["handleSelectSession", "handleNewSession"], ["handleNewSession", "hydrateSelectedSession"], ["handleSessionDeleted", "handleOpenFile"]]) {

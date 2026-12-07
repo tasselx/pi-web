@@ -48,9 +48,14 @@ differ from their originals:
 | `components/MessageView.tsx` | `parseStreamingJson` from the `partial-json` parser pi-ai wraps; the demo ships no SDK |
 | `lib/file-tree-visibility.ts`, `lib/session-export.ts`, `lib/subagent-extension.ts`, `lib/terminal-manager.ts` | Types only; the originals are server code |
 
-To pick up UI changes from the main project, copy the updated files over and
-re-apply the changes above (search for `demo` / `@/mock` in those files). Then
-check the seams the copy cannot see:
+**The demo is frozen.** Its copies were last synced in November 2026 and no
+longer follow the main project, which has moved on since; the demo shows that
+version of the UI. Changes to the app do not need to be copied here.
+
+Should it ever be synced again: copy the updated files over and re-apply the
+changes above (search for `demo` / `@/mock` in those files).
+
+Then check the seams the copy cannot see:
 
 - A server module the client imports only for its types gets a types-only copy,
   like the last row.

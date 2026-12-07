@@ -20,11 +20,12 @@ export function parseUploadConflictStrategy(value: string | null): UploadConflic
 
 /**
  * `.git` is never listed, so nothing the explorer shows is it or inside it.
- * Compared as a case-insensitive disk (macOS, Windows) and Windows' dropping
- * of trailing dots and spaces would: `.GIT` and `.git.` are the same folder there.
+ * Matched as Git's own `is_ntfs_dotgit()` does, on every platform: a
+ * case-insensitive disk and NTFS read `.GIT`, `.git.`, `.git::$INDEX_ALLOCATION`
+ * (a stream after `:`) and the 8.3 short name `GIT~1` as the same folder.
  */
 export function isGitName(name: string): boolean {
-  return name.replace(/[. ]+$/, "").toLowerCase() === ".git";
+  return /^(?:\.git|git~1)[. ]*(?::|$)/i.test(name);
 }
 
 function invalidNameError(name: string): string | null {
@@ -43,6 +44,9 @@ export function validateUploadFileNames(fileNames: string[]): string | null {
     if (invalid) return invalid;
     if (fileName.includes("/") || fileName.includes("\\") || path.basename(fileName) !== fileName) {
       return `File names must not contain a path: ${fileName}`;
+    }
+    if (process.platform === "win32" && fileName.includes(":")) {
+      return `Invalid file name: ${fileName}`;
     }
     if (seen.has(fileName)) return `Duplicate file name in upload: ${fileName}`;
     seen.add(fileName);
@@ -69,9 +73,11 @@ export function validateUploadPaths(paths: string[]): string | null {
     for (const segment of segments) {
       const invalid = invalidNameError(segment);
       if (invalid) return `${invalid} in ${uploadPath || "(empty)"}`;
-      // A drive (`C:`) or anything else the platform reads as more than a name.
-      if (path.basename(segment) !== segment) return `Invalid file name: ${segment} in ${uploadPath}`;
       if (isGitName(segment)) return `Cannot upload into .git: ${uploadPath}`;
+      // A drive (`C:`), NTFS stream (`name:stream`), or anything else the platform reads as more than a name.
+      if (path.basename(segment) !== segment || (process.platform === "win32" && segment.includes(":"))) {
+        return `Invalid file name: ${segment} in ${uploadPath}`;
+      }
     }
     if (seen.has(uploadPath)) return `Duplicate file name in upload: ${uploadPath}`;
     seen.add(uploadPath);
@@ -154,28 +160,55 @@ export function prepareUploadDestination(directory: string, uploadPath: string):
   return path.join(current, segments[segments.length - 1]);
 }
 
-/** Keep the old entry intact until its complete replacement can be renamed over it. */
-export async function replaceUploadFile(destination: string, bytes: Buffer): Promise<void> {
-  const stat = await fs.promises.lstat(destination);
+function replaceableMode(destination: string, stat: fs.Stats): number {
   if (!stat.isFile() || stat.isSymbolicLink()) {
     throw new Error("Cannot replace a directory or symbolic link");
   }
+  return stat.mode & 0o777;
+}
 
-  // A private directory beside the destination keeps the rename on the same
-  // filesystem and gives us ownership of the staging file, even on write failure.
-  const stagingDirectory = await fs.promises.mkdtemp(path.join(path.dirname(destination), ".pi-upload-"));
+// A private directory beside the destination keeps the rename on the same
+// filesystem and gives us ownership of the staging file, even on write failure.
+function stagingDirectoryPrefix(destination: string): string {
+  return path.join(path.dirname(destination), ".pi-upload-");
+}
+
+/** Keep the old entry intact until its complete replacement can be renamed over it. */
+export async function replaceFileContents(destination: string, bytes: Buffer): Promise<void> {
+  const mode = replaceableMode(destination, await fs.promises.lstat(destination));
+  const stagingDirectory = await fs.promises.mkdtemp(stagingDirectoryPrefix(destination));
   const stagingFile = path.join(stagingDirectory, "upload");
   try {
-    await fs.promises.writeFile(stagingFile, bytes, { flag: "wx", mode: stat.mode & 0o777 });
-    await fs.promises.chmod(stagingFile, stat.mode & 0o777);
+    await fs.promises.writeFile(stagingFile, bytes, { flag: "wx", mode });
+    await fs.promises.chmod(stagingFile, mode);
     // The destination may have changed since the multipart upload was inspected.
     // Check and rename synchronously so nothing runs between the two.
-    const current = fs.lstatSync(destination);
-    if (!current.isFile() || current.isSymbolicLink()) {
-      throw new Error("Cannot replace a directory or symbolic link");
-    }
+    replaceableMode(destination, fs.lstatSync(destination));
     fs.renameSync(stagingFile, destination);
   } finally {
     await fs.promises.rm(stagingDirectory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * `replaceFileContents()` with nothing awaited, for the file viewer's save
+ * (`lib/text-edit-write.ts`): its caller authorizes the path just before, so
+ * the staging folder, the staging file and the rename all go to the folder
+ * that check saw. `beforeRename` may throw to leave the file as it is.
+ * Uploads keep the async one: a 100 MB file written synchronously would stall
+ * the server, while a save is at most a few MB.
+ */
+export function replaceFileContentsSync(destination: string, bytes: Buffer, beforeRename?: () => void): void {
+  const mode = replaceableMode(destination, fs.lstatSync(destination));
+  const stagingDirectory = fs.mkdtempSync(stagingDirectoryPrefix(destination));
+  const stagingFile = path.join(stagingDirectory, "upload");
+  try {
+    fs.writeFileSync(stagingFile, bytes, { flag: "wx", mode });
+    fs.chmodSync(stagingFile, mode);
+    replaceableMode(destination, fs.lstatSync(destination));
+    beforeRename?.();
+    fs.renameSync(stagingFile, destination);
+  } finally {
+    fs.rmSync(stagingDirectory, { recursive: true, force: true });
   }
 }

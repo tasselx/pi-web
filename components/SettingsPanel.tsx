@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import type { MessageKey } from "@/lib/i18n/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useTheme } from "@/hooks/useTheme";
 import { THEME_OPTIONS } from "@/lib/theme";
@@ -72,7 +73,7 @@ interface Props {
 }
 
 // 通知现状在设置页里的说法（granted：页面在后台时会弹出系统通知）。
-const NOTIFICATION_STATE_LABELS: Record<NotificationState, string> = {
+const NOTIFICATION_STATE_LABELS: Record<NotificationState, MessageKey> = {
   granted: "settings.notificationsOn",
   default: "settings.notificationsOff",
   denied: "settings.notificationsBlocked",
@@ -1193,6 +1194,14 @@ export function SettingsPanel({
   const headerRef = useRef<HTMLDivElement>(null);
   const backdropPressRef = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
+  /** Sections whose draft would be lost by closing, reported by their panels. */
+  const dirtySectionsRef = useRef(new Set<SettingsSection>());
+  const reportDirty = useCallback((section: SettingsSection, dirty: boolean) => {
+    if (dirty) dirtySectionsRef.current.add(section);
+    else dirtySectionsRef.current.delete(section);
+  }, []);
+  const reportModelsDirty = useCallback((dirty: boolean) => reportDirty("models", dirty), [reportDirty]);
+  const reportAgentsDirty = useCallback((dirty: boolean) => reportDirty("agents", dirty), [reportDirty]);
   const shownPhoneLevelRef = useRef(phone.level);
   // Before paint, so the new level never shows in place first.
   useLayoutEffect(() => {
@@ -1201,9 +1210,10 @@ export function SettingsPanel({
     if (isPhone && from !== phone.level) animatePhoneLevelChange(mainRef.current, headerRef.current, from, phone.level);
   }, [isPhone, phone.level]);
   const onClose = useCallback(() => {
+    if (dirtySectionsRef.current.size > 0 && !window.confirm(t("settings.discardChanges"))) return;
     dropHistory();
     closeSettings();
-  }, [closeSettings, dropHistory]);
+  }, [closeSettings, dropHistory, t]);
   const sectionLabel = sections.find((item) => item.id === section)?.label ?? t("settings.title");
   // Named by the detail's active row (ConfigSidebarItem); none until one reports.
   const [detailTitle, setDetailTitle] = useState<string | null>(null);
@@ -1281,9 +1291,9 @@ export function SettingsPanel({
         backdropPressRef.current = false;
         if (pressedBackdrop && event.target === event.currentTarget) onClose();
       }}
-      className="settings-dialog-backdrop"
+      className="settings-dialog-backdrop motion-open-backdrop"
     >
-      <div className="settings-dialog-surface">
+      <div className="settings-dialog-surface motion-open-dialog">
         <div ref={headerRef} className="settings-dialog-header">
           {isPhone && phone.level !== "home" && (() => {
             const backName = phone.level === "detail" ? sectionLabel : t("settings.title");
@@ -1363,11 +1373,11 @@ export function SettingsPanel({
           )}
           <ConfigDetailNavigationContext.Provider value={detailNavigation}>
           {sectionHost("general", <GeneralSettings sessionId={sessionId} onSessionReloaded={onSessionReloaded} quoteSelectionEnabled={quoteSelectionEnabled} onQuoteSelectionChange={onQuoteSelectionChange} />)}
-          {sectionHost("models", <ModelsConfig embedded cwd={cwd} onClose={onClose} />)}
+          {sectionHost("models", <ModelsConfig embedded cwd={cwd} onClose={onClose} onDirtyChange={reportModelsDirty} />)}
           {/* Visited sections stay mounted, so the ones whose answer depends on trust take the page's
               status and load again in place when trusting from Settings › MCP changes it. */}
           {cwd && sectionHost("skills", <SkillsConfig embedded key={cwd} cwd={cwd} trust={projectTrust} onClose={onClose} />)}
-          {cwd && sectionHost("agents", <AgentsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} />)}
+          {cwd && sectionHost("agents", <AgentsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} onDirtyChange={reportAgentsDirty} />)}
           {cwd && sectionHost("plugins", <PluginsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} />)}
           {/* No project needed: the global mcp.json is listed alone, and a project adds its group. */}
           {sectionHost("mcp", <McpConfig embedded key={cwd ?? ""} cwd={cwd} trust={projectTrust} onTrustProject={onOpenTrustDialog} onProjectTrustChanged={onProjectTrustChanged} onClose={onClose} />)}

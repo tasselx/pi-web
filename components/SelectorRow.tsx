@@ -19,11 +19,11 @@ export function SelectorRow({
 
   return (
     <div
+      className="hover-fade"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
         background: active ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
-        transition: "background 0.1s",
       }}
     >
       <button

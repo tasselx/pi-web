@@ -1,5 +1,6 @@
 "use client";
 
+import type { MessageKey } from "@/lib/i18n/types";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { EnabledModelsView } from "@/lib/enabled-models";
@@ -12,7 +13,7 @@ import {
 } from "./enabled-models-helpers";
 import { ConfigButton, ConfigSwitch } from "./SettingsUi";
 import { ModelContextWindow, type ModelContextSettings } from "./ModelContextWindow";
-import { readJsonOrThrow } from "@/lib/fetch-json";
+import { readJsonBody, readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 
 /**
@@ -35,7 +36,7 @@ interface CatalogRefreshResponse {
 
 interface Failure {
   /** Translation key for a known refusal. */
-  messageKey?: string;
+  messageKey?: MessageKey;
   /** Raw server text for everything else. */
   message?: string;
 }
@@ -71,7 +72,7 @@ type MutationBody =
       fullyEnabled: string[];
     };
 
-const FAILURE_KEYS: Record<string, string> = {
+const FAILURE_KEYS: Record<string, MessageKey> = {
   "last-model": "models.enabledLastModel",
   "project-scope": "models.enabledProjectScope",
 };
@@ -124,7 +125,7 @@ export function useEnabledModels(cwd?: string | null): EnabledModelsController {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...body, ...(cwd ? { cwd } : {}) }),
         });
-        const data = await res.json() as EnabledModelsView & { error?: string; reason?: string };
+        const data = await readJsonBody<EnabledModelsView & { error?: string; reason?: string }>(res);
         if (!res.ok || data.error) {
           const messageKey = data.reason ? FAILURE_KEYS[data.reason] : undefined;
           setFailure(messageKey ? { messageKey } : { message: data.error ?? `HTTP ${res.status}` });
@@ -289,7 +290,7 @@ export function EnabledModelsProviderSwitch({
 }
 
 /** Why a models.json provider's switch cannot move, as a message key, or null while it can or is not shown. */
-function providerSwitchBlockKey(controller: EnabledModelsController, providerId: string): string | null {
+function providerSwitchBlockKey(controller: EnabledModelsController, providerId: string): MessageKey | null {
   const { view, loading } = controller;
   if (loading && !view) return null;
   const provider = findProviderView(view, providerId);
@@ -326,7 +327,7 @@ export function EnabledModelsProviderSwitchNote({
  */
 function useCatalogRefresh(providerId: string, onChanged: () => void) {
   const [refreshing, setRefreshing] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<MessageKey | null>(null);
 
   // A note describes the provider it was produced for, never the next one.
   useEffect(() => setNote(null), [providerId]);

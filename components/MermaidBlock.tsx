@@ -8,10 +8,10 @@ import { vs } from "react-syntax-highlighter/dist/cjs/styles/prism";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
 import { useTheme } from "@/hooks/useTheme";
 import { useI18n } from "@/hooks/useI18n";
-import { usePrismLanguages } from "@/hooks/usePrismLanguages";
+import { usePrismLanguage } from "@/hooks/usePrismLanguages";
 import { copyText } from "@/lib/clipboard";
 import { takeHighlightBudget, waitForHighlight } from "@/lib/highlight-queue";
-import { prismLanguagesLoaded } from "@/lib/prism-languages";
+import { prismLanguageReady } from "@/lib/prism-languages";
 
 interface MermaidBlockProps {
   code: string;
@@ -193,7 +193,7 @@ export function SvgDownloadButton({ onClick }: { onClick: () => void }) {
 
 export function PreviewFrame({ lang, actions, children }: { lang: string; actions: ReactNode; children: ReactNode }) {
   return (
-    <div className="markdown-code-block">
+    <div className="markdown-code-block" dir="ltr">
       <div className="markdown-code-header">
         <span className="markdown-code-lang">{lang}</span>
         <div className="markdown-code-actions">{actions}</div>
@@ -242,7 +242,7 @@ export function DiagramZoomDialog({ title, label, onClose, children }: {
         onClose();
       }}
     >
-      <div className="mermaid-zoom-layout">
+      <div className="mermaid-zoom-layout motion-open-dialog">
         <div className="mermaid-zoom-toolbar">
           <span className="mermaid-zoom-title">{title}</span>
           <div className="mermaid-zoom-actions">
@@ -409,7 +409,7 @@ function StreamingCodeChunks({ code }: { code: string }) {
  * monospace text — highlighting a growing block re-tokenizes all of it on
  * every chunk, which is the single most expensive part of streamed rendering.
  * A finished block past this task's highlight budget (lib/highlight-queue.ts),
- * or mounted before the Prism languages have loaded (lib/prism-languages.ts),
+ * or mounted before its Prism language has loaded (lib/prism-languages.ts),
  * renders through the same highlighter as `text` (same lines, numbers and
  * box, no tokens) until an idle slice lets it take its language.
  */
@@ -417,17 +417,17 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   const { isDark } = useTheme();
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
-  // Loading starts with the first block, streaming or not, so a streamed
-  // reply usually finds the languages ready when it ends.
-  const languagesReady = usePrismLanguages();
+  // The block's language loads as it mounts, streaming or not, so a streamed
+  // reply usually finds it ready when it ends.
+  const languageReady = usePrismLanguage(lang);
   const [highlighted, setHighlighted] = useState(
-    () => !isStreaming && prismLanguagesLoaded() && takeHighlightBudget(code.length),
+    () => !isStreaming && prismLanguageReady(lang) && takeHighlightBudget(code.length),
   );
 
   useEffect(() => {
-    if (isStreaming || highlighted || !languagesReady) return;
+    if (isStreaming || highlighted || !languageReady) return;
     return waitForHighlight(() => setHighlighted(true));
-  }, [isStreaming, highlighted, languagesReady]);
+  }, [isStreaming, highlighted, languageReady]);
 
   const copy = () => {
     // A refused copy is silent: no "Copied", and the rejection is handled
@@ -439,7 +439,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   };
 
   return (
-    <div className="markdown-code-block">
+    <div className="markdown-code-block" dir="ltr">
       <div className="markdown-code-header">
         <span className="markdown-code-lang">{lang || "text"}</span>
         <div className="markdown-code-actions">

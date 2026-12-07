@@ -151,7 +151,7 @@ export function ContextBreakdownPanel({
               style={{
                 width: `${widthPct}%`,
                 minWidth: cat.tokens > 0 ? 3 : 0,
-                background: cat.color,
+                background: cat.swatch,
                 transition: "width 0.2s ease",
               }}
             />
@@ -197,7 +197,7 @@ export function ContextBreakdownPanel({
                     width: 8,
                     height: 8,
                     borderRadius: 2,
-                    background: cat.color,
+                    background: cat.swatch,
                     flexShrink: 0,
                   }}
                 />

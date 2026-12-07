@@ -3,17 +3,16 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ToolEntry } from "@/lib/tool-presets";
 import type { ContextUsageInfo, MessageContextSummary } from "@/lib/context-breakdown";
+import type { MessageKey, Translate } from "@/lib/i18n/types";
 import { ContextBreakdownPanel } from "./ContextBreakdownPanel";
 import { SystemPromptPanel } from "./SystemPromptPanel";
 import { ToolDefinitionsPanel } from "./ToolDefinitionsPanel";
-
-type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 const TABS = ["overview", "context", "system", "tools"] as const;
 export type SessionInfoTab = (typeof TABS)[number];
 
 /** 后两页的名字沿用各自面板的标题，不另起一套说法。 */
-const TAB_LABEL_KEY: Record<SessionInfoTab, string> = {
+const TAB_LABEL_KEY: Record<SessionInfoTab, MessageKey> = {
   overview: "session.overview",
   context: "context.tab",
   system: "system.prompt",

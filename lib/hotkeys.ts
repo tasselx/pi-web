@@ -1,11 +1,13 @@
+import type { MessageKey } from "@/lib/i18n/types";
+
 export interface HotkeyItem {
   keys: string;
-  descriptionKey: string;
+  descriptionKey: MessageKey;
 }
 
 export interface HotkeySection {
   id: "composer" | "navigation" | "sessionMenu";
-  titleKey: string;
+  titleKey: MessageKey;
   items: HotkeyItem[];
 }
 

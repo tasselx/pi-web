@@ -154,7 +154,7 @@ export async function checkDirectoryPicker({ browser, base, fixture }) {
     };
     await page.route(browseUrl, holdOpen);
     await project.click();
-    await page.getByRole("menu").getByRole("menuitem", { name: /^(Open another project…|Custom path…)$/ }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: /^(Choose folder…|Open another project…|Custom path…)$/ }).click();
     const panel = page.locator(".directory-picker-panel");
     await panel.waitFor({ state: "visible" });
     for (const deadline = Date.now() + 10_000; heldOpen.length === 0;) {

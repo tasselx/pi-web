@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import ReactMarkdown, { type Options as ReactMarkdownOptions } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import {
-  markdownPreviewRemarkPlugins,
+  markdownRemarkPlugins,
   normalizeDisplayMath,
 } from "@/lib/markdown";
 import { hasTurnRef, isHiddenCustomMessage, splitFinalAssistantBlocks } from "@/lib/message-display";
@@ -150,7 +150,7 @@ function remarkPreviewOutline() {
 }
 
 const previewRemarkPlugins = [
-  ...(markdownPreviewRemarkPlugins ?? []),
+  ...(markdownRemarkPlugins ?? []),
   remarkPreviewOutline,
 ];
 const previewRehypePlugins: ReactMarkdownOptions["rehypePlugins"] = [
@@ -857,13 +857,8 @@ export const ChatMinimap = memo(function ChatMinimap({
 
   // 轨道本体画进 ChatWindow 铺在聊天区右缘的整高图层：消息行到输入栏上沿就结束，轨道留在行里
   // 就只能到那儿，小锁和预览都悬在输入栏上方。图层从窗口顶到窗口底、盖在输入栏之上，轨道、
-  // 预览面板、小锁都是它的子元素，自然一路到底。行里留一块等宽的占位，消息列表的宽度不变。
-  return (
-    <>
-      <div aria-hidden="true" style={{ width: MINIMAP_WIDTH, flexShrink: 0 }} />
-      {createPortal(rail, railSlot)}
-    </>
-  );
+  // 预览面板、小锁都是它的子元素，自然一路到底。列宽由 ChatWindow 的槽占着（#1991），这里只画轨道。
+  return createPortal(rail, railSlot);
 });
 
 // Hook to create a stable array of refs for messages

@@ -16,6 +16,7 @@ const {
   MessageView,
   PatchDiffFiles,
   ThinkingBlock,
+  customMessagePreview,
   formatToolDuration,
   getModelDisplayName,
   getTokenEstimateText,
@@ -418,6 +419,22 @@ test("a pending edit previews its edits as a diff until the result's diff replac
   const error = textOf(renderMessage(message, { toolResults: new Map([[block.toolCallId, failed]]) }));
   assert.ok(error.includes("Could not find the exact text"));
   assert.ok(!error.includes("const a = 2;"));
+});
+
+test("a tool card stays neutral until its call has a final result, as pi's TUI pending box (#2062)", () => {
+  const block = { type: "toolCall", toolCallId: "call-bash-state", toolName: "bash", input: { command: "sleep 5" } };
+  const message = { role: "assistant", provider: "anthropic", model: "claude-test", content: [block] };
+  const stateOf = (props) => renderMessage(message, props).match(/data-tool-state="(\w+)"/)?.[1];
+  const output = (isError) => ({ role: "toolResult", toolCallId: block.toolCallId, toolName: "bash", content: [{ type: "text", text: "out" }], isError });
+
+  assert.equal(stateOf({ toolResults: new Map() }), "pending", "no result yet");
+  // A shell's live output arrives as a partial result while its clock still ticks.
+  assert.equal(stateOf({ toolResults: new Map([[block.toolCallId, output(false)]]), toolClocks: new Map([[block.toolCallId, { startedAt: 0 }]]) }), "pending");
+  assert.equal(stateOf({ toolResults: new Map([[block.toolCallId, output(false)]]), toolClocks: new Map([[block.toolCallId, { durationMs: 5000 }]]) }), "done");
+  assert.equal(stateOf({ toolResults: new Map([[block.toolCallId, output(false)]]) }), "done");
+  assert.equal(stateOf({ toolResults: new Map([[block.toolCallId, output(true)]]) }), "error");
+  // pi runs none of an aborted message's calls: no result will come, so it is not "running".
+  assert.equal(stateOf({ toolResults: new Map(), message: { ...message, stopReason: "aborted", errorMessage: "stop" } }), "done");
 });
 
 test("an edit in an aborted or failed message gets no preview: pi never runs it", (t) => {
@@ -1366,4 +1383,29 @@ test("readImageUnsupportedModel reads only a read result's model name", () => {
   assert.equal(readImageUnsupportedModel("read", { imageUnsupportedByModel: "" }), null);
   assert.equal(readImageUnsupportedModel("read", { imageUnsupportedByModel: 3 }), null);
   assert.equal(readImageUnsupportedModel("read", undefined), null);
+});
+
+test("a collapsed custom message's preview never ends in half an emoji", () => {
+  // 299 letters, then an emoji whose two UTF-16 halves straddle the 300th place.
+  const preview = customMessagePreview(`${"a".repeat(299)}\u{1F680} and more`);
+  assert.equal(preview, "a".repeat(299));
+  assert.equal(preview.isWellFormed(), true);
+  assert.equal(customMessagePreview(`${"a".repeat(298)}\u{1F680} and more`), `${"a".repeat(298)}\u{1F680}`);
+});
+
+test("an apply_patch header's file list never ends in half an emoji", () => {
+  // The joined paths are cut at 120 units: 119 letters, then an emoji across the cut.
+  const html = renderMessage({
+    role: "assistant",
+    provider: "openai",
+    model: "gpt-test",
+    content: [{
+      type: "toolCall",
+      toolCallId: "call-patch-emoji",
+      toolName: "apply_patch",
+      input: { input: `*** Begin Patch\n*** Add File: ${"a".repeat(119)}\u{1F680}.md\n+x\n*** End Patch` },
+    }],
+  });
+  assert.match(html, new RegExp(`${"a".repeat(119)}<`));
+  assert.doesNotMatch(html, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
 });

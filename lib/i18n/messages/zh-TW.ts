@@ -336,6 +336,7 @@ export const zhTWLocale: LocalePlugin = {
     "session.load": "傳送訊息或執行 /session 以載入工作階段資訊",
     "session.overview": "概覽",
     "session.infoSection": "工作階段資訊",
+    "session.forkedFrom": "分叉自",
     "session.projectSection": "專案資訊",
     "session.messages": "訊息",
     "session.noUsage": "暫無用量",

@@ -1,12 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ToolEntry } from "@/lib/tool-presets";
 import type { ContextUsageInfo, MessageContextSummary } from "@/lib/context-breakdown";
 import type { MessageKey, Translate } from "@/lib/i18n/types";
 import { ContextBreakdownPanel } from "./ContextBreakdownPanel";
-import { SystemPromptPanel } from "./SystemPromptPanel";
-import { ToolDefinitionsPanel } from "./ToolDefinitionsPanel";
+
+// The two heaviest tabs load with the tab, not with the panel (#2069).
+const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((mod) => mod.SystemPromptPanel), { ssr: false });
+const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
 
 const TABS = ["overview", "context", "system", "tools"] as const;
 export type SessionInfoTab = (typeof TABS)[number];

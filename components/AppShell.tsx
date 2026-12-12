@@ -2,6 +2,7 @@
 
 import type { MessageKey } from "@/lib/i18n/types";
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type RefObject } from "react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useLeaveGuard } from "@/hooks/useLeaveGuard";
@@ -13,7 +14,6 @@ import { LazyTrajectoryView, loadTrajectoryView } from "./trajectory/LazyTraject
 import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
-import { FileViewer } from "./FileViewer";
 import { TabBar, type Tab } from "./TabBar";
 import { LongLivedUiTab } from "./LongLivedUiTab";
 import { LONG_LIVED_UI_TAB_PREFIX, type LongLivedUiFeed, type LongLivedUiTab as LongLivedUiTabInfo } from "@/lib/long-lived-ui-feed";
@@ -21,8 +21,8 @@ import { movePanelTab, orderPanelTabs, panelTabAfterClosing } from "@/lib/panel-
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
 import { dropDeletedFileTabs, movedFilePath, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState, saveParkedFileViewerState, switchFileWorkspace, updateKeptFileTabIds, type ParkedFileWorkspace } from "./file-tab-state";
 import { dropFileDrafts, endFileDraft, hasUnsavedFileDraft, moveFileDrafts } from "@/lib/file-drafts";
-import { SettingsPanel, SettingsSectionIcon } from "./SettingsPanel";
-import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
+import { SettingsSectionIcon } from "./SettingsSectionIcon";
+import type { ProjectTrustFailure } from "./ProjectTrustDialog";
 import { ImportSessionDialog } from "./ImportSessionDialog";
 import { ShareSessionDialog } from "./ShareSessionDialog";
 import { ExportSessionDialog } from "./ExportSessionDialog";
@@ -30,10 +30,9 @@ import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { SessionInfoPanel, type SessionInfoTab } from "./SessionInfoPanel";
 import type { MessageContextSummary } from "@/lib/context-breakdown";
 import { AgentMiniStrip } from "./AgentMiniStrip";
-import { AgentSessionPanel } from "./AgentSessionPanel";
-import { DebugPanel, DebugPanelBoundary } from "./DebugPanel";
+import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel";
+import { DebugPanelBoundary } from "./DebugPanelBoundary";
 import { SessionChatPanel } from "./SessionChatPanel";
-import { TerminalPanel } from "./TerminalPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
 import { useTheme } from "@/hooks/useTheme";
@@ -105,6 +104,14 @@ import { claimDoneChime } from "@/lib/done-chime";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
+
+// Lazy-load default-closed heavy panels (xterm, FileViewer, Settings, Debug, etc.)
+// so the initial `/` route avoids parsing and shipping their bundles until opened.
+const FileViewer = dynamic(() => import("./FileViewer").then((mod) => mod.FileViewer), { ssr: false });
+const SettingsPanel = dynamic(() => import("./SettingsPanel").then((mod) => mod.SettingsPanel), { ssr: false });
+const ProjectTrustDialog = dynamic(() => import("./ProjectTrustDialog").then((mod) => mod.ProjectTrustDialog), { ssr: false });
+const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugPanel), { ssr: false });
+const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false });
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 
@@ -2622,11 +2629,15 @@ const handleExplorerRefresh = useCallback(() => {
                   {sessionStats ? (() => {
                     const totalActiveMs = sessionStats.totalActiveMs ?? 0;
                     const ws = selectedSession;
-                    const sessionRows = [
+                    // A fork links back to its origin while that session still exists.
+                    const forkOriginId = ws?.relation?.kind === "fork" ? ws.relation.originSessionId : undefined;
+                    const forkParent = forkOriginId ? sessionCatalog.find((s) => s.id === forkOriginId) : undefined;
+                    const sessionRows: { label: string; value: string; copyField: SessionCopyField | null; onOpen?: () => void }[] = [
                        ...(sessionStats.sessionName ? [{ label: translate("session.name"), value: sessionStats.sessionName, copyField: null }] : []),
                        { label: translate("session.file"), value: sessionStats.sessionFile ?? translate("session.inMemory"), copyField: "file" as const },
                        { label: translate("session.id"), value: sessionStats.sessionId, copyField: "id" as const },
                        ...(totalActiveMs > 0 ? [{ label: translate("session.totalActive"), value: formatActiveDuration(totalActiveMs), copyField: null }] : []),
+                       ...(forkParent ? [{ label: translate("session.forkedFrom"), value: sessionTitle(forkParent), copyField: null, onOpen: () => handleSelectSession(forkParent) }] : []),
                     ];
                     const projectRows = [
                       ...(ws ? [{ label: translate("session.projectDir"), value: ws.projectRoot ?? ws.cwd, copyField: "projectDir" as const }] : []),
@@ -2745,13 +2756,19 @@ const handleExplorerRefresh = useCallback(() => {
                           {sessionRows.map((row) => (
                             <div key={`session-info:${row.label}`} style={{ display: "contents" }}>
                               <div style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>{row.label}</div>
-                              <div style={{
-                                color: "var(--text-muted)",
-                                minWidth: 0,
-                                overflowWrap: "anywhere",
-                                wordBreak: "break-word",
-                                whiteSpace: "normal",
-                              }}>{row.value}</div>
+                              {row.onOpen ? (
+                                <button type="button" className="session-info-link" onClick={row.onOpen}>
+                                  {row.value}
+                                </button>
+                              ) : (
+                                <div style={{
+                                  color: "var(--text-muted)",
+                                  minWidth: 0,
+                                  overflowWrap: "anywhere",
+                                  wordBreak: "break-word",
+                                  whiteSpace: "normal",
+                                }}>{row.value}</div>
+                              )}
                               <div>{row.copyField ? copyButton(row.copyField, row.value) : null}</div>
                             </div>
                           ))}

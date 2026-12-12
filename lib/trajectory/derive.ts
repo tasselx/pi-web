@@ -18,6 +18,7 @@ import type {
   AgentMessage, AssistantMessage, BashExecutionMessage, CustomMessage, ToolCallContent,
   ToolResultMessage, UserMessage,
 } from "@/lib/types";
+import { shortenText, sliceText } from "@/lib/text-cut";
 import {
   formatDuration,
   type TrajectoryCellProps, type TrajectoryGroupModel, type TrajectoryTranslate,
@@ -63,10 +64,10 @@ function joinBlocks(message: AssistantMessage, type: "text" | "thinking"): strin
 
 /** 第一段非空文字压成一行；只扫开头，长文本不会拖慢派生。 */
 function oneLine(text: string): string {
-  const head = text.slice(0, SUMMARY_SCAN_CHARS).trim();
+  const head = sliceText(text, 0, SUMMARY_SCAN_CHARS).trim();
   const line = head.replace(/\s+/g, " ");
   return line.length > SUMMARY_MAX_CHARS || text.length > SUMMARY_SCAN_CHARS
-    ? `${line.slice(0, SUMMARY_MAX_CHARS)}…`
+    ? shortenText(line, SUMMARY_MAX_CHARS)
     : line;
 }
 

@@ -7,7 +7,7 @@ import { listSessionFamilies, type SessionFamily, isHiddenRelation } from "@/lib
 import { clearDraft } from "@/lib/draft-store";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
 import { newSessionDeepLink, sessionDeepLink } from "@/lib/session-links";
-import { cancelHoverPrefetch, prefetchSessionView, prefetchSessionViewOnHover, selectWhenSessionViewReady } from "@/lib/session-view-prefetch";
+import { SELECT_WAIT_MS, cancelHoverPrefetch, prefetchSessionView, prefetchSessionViewOnHover, selectWhenSessionViewReady } from "@/lib/session-view-prefetch";
 import { getProjectActivity, getRecentProjects } from "@/lib/project-groups";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import {
@@ -1251,7 +1251,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       onSelectSession(s, false, entryId, blockIndex, options);
     };
     if (s.id === selectedSessionIdRef.current) select();
-    else selectWhenSessionViewReady(s.id, select);
+    else selectWhenSessionViewReady(s.id, select, SELECT_WAIT_MS, Date.parse(s.modified));
   }, [onSelectSession, setAllSessions]);
 
   // A row the pointer rests on, or presses, is read ahead. Never the open
@@ -2991,6 +2991,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             <input
               id="session-search-input"
               type="search"
+              dir="auto"
               autoFocus
               value={sessionSearchQuery}
               maxLength={200}

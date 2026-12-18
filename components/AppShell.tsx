@@ -13,7 +13,8 @@ import { ChatViewTabs, type ChatView } from "./ChatViewTabs";
 import { LazyTrajectoryView, loadTrajectoryView } from "./trajectory/LazyTrajectoryView";
 import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
-import { ModelOnboarding, useNoModelsAvailable } from "./ModelOnboarding";
+import { GetStarted } from "./GetStarted";
+import { useNoModelsAvailable } from "./ModelOnboarding";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { TabBar, type Tab } from "./TabBar";
 import { LongLivedUiTab } from "./LongLivedUiTab";
@@ -329,6 +330,7 @@ export function AppShell() {
     if (!rightPanelOpen || isMobile) setRightPanelExpanded(false);
   }, [rightPanelOpen, isMobile]);
   const [mobileToolbarMoreOpen, setMobileToolbarMoreOpen] = useState(false);
+  const [mobileMinimapOpen, setMobileMinimapOpen] = useState(false);
   const moreControlsLabel = mobileToolbarMoreOpen ? translate("chat.close") : translate("chat.moreControls");
   // 合并说明（并入上游 v0.14.2）：窄屏手机上 Agents 按钮画在 More 按钮外面（左边），不再折进菜单；
   // 轨迹视图里它和分支、会话信息一样不画（见 renderSessionPanelButtons），More 浮层的左边界也随之少让一格。
@@ -422,7 +424,7 @@ export function AppShell() {
   const {
     branchTree, branchActiveLeafId, branchSwitchLocked,
     systemPrompt, systemTools, systemInfoLoading,
-    sessionStats, contextUsage,
+    sessionStats, contextUsage, hasTurns,
   } = useSyncExternalStore(
     toolbarFeed?.subscribe ?? subscribeToNothing,
     () => toolbarFeed?.getState() ?? EMPTY_CHAT_TOOLBAR_STATE,
@@ -494,6 +496,12 @@ export function AppShell() {
   useEffect(() => {
     if (openTrajectorySessionId !== null) setActiveTopPanel(null);
   }, [openTrajectorySessionId]);
+  // The full-screen minimap and the other phone panels never stack; the trajectory view replaces the chat.
+  useEffect(() => {
+    if (sidebarOpen || rightPanelOpen || activeTopPanel || mobileToolbarMoreOpen || openTrajectorySessionId !== null) {
+      setMobileMinimapOpen(false);
+    }
+  }, [sidebarOpen, rightPanelOpen, activeTopPanel, mobileToolbarMoreOpen, openTrajectorySessionId]);
 
   const toggleTopPanel = useCallback((
     panel: "agents" | "branches" | "session" | "debug",
@@ -531,10 +539,11 @@ export function AppShell() {
   // The composer opens Settings too: a bare /mcp opens Settings › MCP (useAgentSession), and the
   // empty new-session page a provider's pane in Settings › Models.
   const openSettingsSection = useCallback((section: SettingsSection, modelsTarget?: ModelsSettingsTarget) => {
+    if (isMobile) setMobileMinimapOpen(false);
     setSettingsOpenAtHome(false);
     setSettingsModelsTarget(section === "models" ? modelsTarget ?? null : null);
     setSettingsSection(section);
-  }, []);
+  }, [isMobile]);
 
   const handleSidebarToggle = useCallback(() => {
     if (isMobile) {
@@ -568,6 +577,17 @@ export function AppShell() {
     setRightPanelExpanded((expanded) => !expanded);
   }, []);
 
+  const closeMobileMinimap = useCallback(() => {
+    setMobileMinimapOpen(false);
+  }, []);
+
+  const handleMinimapToggle = useCallback(() => {
+    setMobileMinimapOpen((open) => !open);
+    setMobileToolbarMoreOpen(false);
+    setActiveTopPanel(null);
+    if (isMobile) setSidebarOpen(false);
+  }, [isMobile]);
+
   useEffect(() => {
     if (!mobileToolbarMoreOpen) return;
 
@@ -593,6 +613,7 @@ export function AppShell() {
 
   useEffect(() => {
     setMobileToolbarMoreOpen(false);
+    setMobileMinimapOpen(false);
   }, [isMobile, isNarrowMobile, selectedSession?.id, newSessionDraftId]);
 
   useEffect(() => {
@@ -1673,6 +1694,20 @@ const handleExplorerRefresh = useCallback(() => {
   const handleDefaultDirectoryForNewSession = useCallback(() => {
     sidebarControlRef.current?.openDefaultDirectoryForNewSession((target) => pickNewSessionContextRef.current(target, "project"));
   }, []);
+  // The page shown before a project is picked: each choice starts a new
+  // session in its folder, as a group's "+" does.
+  const startNewSessionHere = useCallback((target: NewSessionTarget) => {
+    sidebarControlRef.current?.startNewSessionIn(target);
+  }, []);
+  const handleStarterProject = useCallback(() => {
+    sidebarControlRef.current?.openStarterProjectForNewSession(startNewSessionHere);
+  }, [startNewSessionHere]);
+  const handleEmptyProject = useCallback(() => {
+    sidebarControlRef.current?.openDefaultDirectoryForNewSession(startNewSessionHere);
+  }, [startNewSessionHere]);
+  const handleOpenFolderProject = useCallback((opener: HTMLElement) => {
+    sidebarControlRef.current?.openFolderForNewSession(startNewSessionHere, opener);
+  }, [startNewSessionHere]);
   const handleRefreshNewSessionWorktrees = useCallback(() => {
     sidebarControlRef.current?.refreshWorktrees();
   }, []);
@@ -1704,8 +1739,8 @@ const handleExplorerRefresh = useCallback(() => {
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
   // While restoring initial session from URL, don't show the placeholder
   const showPlaceholder = initialSessionRestored && !showChat;
-  // Before a project is picked, the providers take the place of "add models" while none is available.
-  const offerProviders = useNoModelsAvailable(showPlaceholder && !activeCwd, modelsRefreshKey);
+  // "Get started" before a project is picked: the model step's grey title while none is available.
+  const noModelsAvailable = useNoModelsAvailable(showPlaceholder && !activeCwd, modelsRefreshKey);
 
   // The Debug button shows with a chat only: without one, its panel would have nothing to close it.
   useEffect(() => {
@@ -2405,6 +2440,52 @@ const handleExplorerRefresh = useCallback(() => {
     );
   };
 
+  // On a phone the minimap opens a full-screen list, next to the file panel toggle.
+  const renderMinimapToggle = (mobile: boolean) => {
+    if (!mobile || openTrajectorySessionId !== null) return null;
+    const covered = isNarrowMobile && mobileToolbarMoreOpen;
+    const unavailable = !showChat || !hasTurns;
+    const disabled = covered || unavailable;
+    return (
+      <button
+        type="button"
+        onClick={handleMinimapToggle}
+        disabled={disabled}
+        tabIndex={covered ? -1 : undefined}
+        aria-controls="chat-minimap-panel"
+        aria-expanded={mobileMinimapOpen}
+        aria-hidden={covered ? true : undefined}
+        title={translate("chatMinimap.open")}
+        aria-label={translate("chatMinimap.open")}
+        data-mobile-toolbar-minimap="true"
+        style={{
+          display: "flex", alignItems: "center", justifyContent: "center",
+          width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
+          visibility: covered ? "hidden" : "visible",
+          pointerEvents: covered ? "none" : "auto",
+          background: mobileMinimapOpen ? "var(--bg-selected)" : "none",
+          border: "none", borderLeft: "1px solid var(--border)",
+          color: unavailable ? "var(--text-dim)" : mobileMinimapOpen ? "var(--text)" : "var(--text-muted)",
+          opacity: unavailable ? 0.45 : 1,
+          cursor: disabled ? "not-allowed" : "pointer", flexShrink: 0,
+        }}
+        onMouseEnter={(event) => {
+          if (!disabled) event.currentTarget.style.color = "var(--text)";
+        }}
+        onMouseLeave={(event) => {
+          event.currentTarget.style.color = unavailable ? "var(--text-dim)" : mobileMinimapOpen ? "var(--text)" : "var(--text-muted)";
+        }}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="4" cy="7" r="1" fill="currentColor" stroke="none" />
+          <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none" />
+          <circle cx="4" cy="17" r="1" fill="currentColor" stroke="none" />
+          <path d="M8 7h12M8 12h12M8 17h12" />
+        </svg>
+      </button>
+    );
+  };
+
   return (
     <OpenSessionContext.Provider value={openSessionInPage}>
     <div style={{
@@ -2538,6 +2619,7 @@ const handleExplorerRefresh = useCallback(() => {
               {!isNarrowMobile && renderChatToolbarActions(true)}
               {!isNarrowMobile && renderDebugButton(true)}
               {renderSessionStatsButton(true)}
+              {renderMinimapToggle(true)}
               {renderMainFileToggle(true)}
               {isNarrowMobile && mobileToolbarMoreOpen && (
                 <div
@@ -2983,6 +3065,8 @@ const handleExplorerRefresh = useCallback(() => {
               onSessionCreated={handleSessionCreated}
               onSessionForked={handleSessionForked}
               onSideSession={handleSideSession}
+              mobileMinimapOpen={mobileMinimapOpen}
+              onMobileMinimapClose={closeMobileMinimap}
               modelsRefreshKey={modelsRefreshKey}
               chatInputRef={chatInputRef}
               onToolbarFeed={handleToolbarFeed}
@@ -3052,22 +3136,16 @@ const handleExplorerRefresh = useCallback(() => {
                  {translate("workspace.selectSession")}
               </div>
             ) : (
-              <div style={{ position: "absolute", top: 12, left: 12, display: "flex", alignItems: "flex-start", gap: 8, userSelect: "none", pointerEvents: "none" }}>
-                <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7, flexShrink: 0 }}>
-                  <line x1="20" y1="12" x2="4" y2="12" /><polyline points="10 6 4 12 10 18" />
-                </svg>
-                <div>
-                   <div style={{ fontSize: 18, fontWeight: 600, color: "var(--text)", marginBottom: 8 }}>{translate("workspace.getStarted")}</div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.8 }}>
-                     <span style={{ color: "var(--text-dim)", marginRight: 6 }}>1.</span>{translate("workspace.selectProject")}<br />
-                     {!offerProviders && <><span style={{ color: "var(--text-dim)", marginRight: 6 }}>2.</span>{translate("workspace.addModels")}</>}
-                  </div>
-                  {offerProviders && (
-                    <div className="model-onboarding-start">
-                      <ModelOnboarding onOpenModelsSettings={(target) => openSettingsSection("models", target)} />
-                    </div>
-                  )}
-                </div>
+              <div className="project-onboarding-page">
+                <GetStarted
+                  project={{
+                    kind: "choose",
+                    onStarterProject: handleStarterProject,
+                    onEmptyProject: handleEmptyProject,
+                    onOpenFolder: handleOpenFolderProject,
+                  }}
+                  model={noModelsAvailable ? "pending" : "hidden"}
+                />
               </div>
             )
           ) : null}

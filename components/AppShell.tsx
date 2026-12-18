@@ -13,6 +13,7 @@ import { ChatViewTabs, type ChatView } from "./ChatViewTabs";
 import { LazyTrajectoryView, loadTrajectoryView } from "./trajectory/LazyTrajectoryView";
 import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
+import { ModelOnboarding, useNoModelsAvailable } from "./ModelOnboarding";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { TabBar, type Tab } from "./TabBar";
 import { LongLivedUiTab } from "./LongLivedUiTab";
@@ -97,7 +98,7 @@ import { PRESET_READ_ONLY } from "@/lib/tool-presets";
 import { createSideChat, deleteFamilyMember } from "@/lib/side-chat-client";
 import { sideChatHit } from "@/lib/session-search-hit";
 import { getAgentStripMembers, getAgentsBadge, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
-import { getLastSettingsSection, settingsSectionRequiresProject, type SettingsSection } from "@/lib/settings-navigation";
+import { getLastSettingsSection, settingsSectionRequiresProject, type ModelsSettingsTarget, type SettingsSection } from "@/lib/settings-navigation";
 import { focusIfLost } from "@/lib/stacked-dialog";
 import { loadAgentStripLocked, saveAgentStripLocked } from "@/lib/agent-strip-lock";
 import { claimDoneChime } from "@/lib/done-chime";
@@ -308,6 +309,7 @@ export function AppShell() {
   }, []);
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const [settingsModelsTarget, setSettingsModelsTarget] = useState<ModelsSettingsTarget | null>(null);
   // The plain Settings button opens a phone's Settings on its list of sections; shortcuts open theirs.
   const [settingsOpenAtHome, setSettingsOpenAtHome] = useState(false);
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
@@ -526,9 +528,11 @@ export function AppShell() {
     setActiveTopPanel("session");
   }, [isMobile]);
 
-  // The composer opens Settings too: a bare /mcp opens Settings › MCP (useAgentSession).
-  const openSettingsSection = useCallback((section: SettingsSection) => {
+  // The composer opens Settings too: a bare /mcp opens Settings › MCP (useAgentSession), and the
+  // empty new-session page a provider's pane in Settings › Models.
+  const openSettingsSection = useCallback((section: SettingsSection, modelsTarget?: ModelsSettingsTarget) => {
     setSettingsOpenAtHome(false);
+    setSettingsModelsTarget(section === "models" ? modelsTarget ?? null : null);
     setSettingsSection(section);
   }, []);
 
@@ -1700,6 +1704,8 @@ const handleExplorerRefresh = useCallback(() => {
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
   // While restoring initial session from URL, don't show the placeholder
   const showPlaceholder = initialSessionRestored && !showChat;
+  // Before a project is picked, the providers take the place of "add models" while none is available.
+  const offerProviders = useNoModelsAvailable(showPlaceholder && !activeCwd, modelsRefreshKey);
 
   // The Debug button shows with a chat only: without one, its panel would have nothing to close it.
   useEffect(() => {
@@ -1851,6 +1857,7 @@ const handleExplorerRefresh = useCallback(() => {
           type="button"
           onClick={() => {
             setSettingsOpenAtHome(true);
+            setSettingsModelsTarget(null);
             setSettingsSection(getLastSettingsSection(projectTrustCwd));
           }}
           title={translate("common.settings")}
@@ -3053,8 +3060,13 @@ const handleExplorerRefresh = useCallback(() => {
                    <div style={{ fontSize: 18, fontWeight: 600, color: "var(--text)", marginBottom: 8 }}>{translate("workspace.getStarted")}</div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.8 }}>
                      <span style={{ color: "var(--text-dim)", marginRight: 6 }}>1.</span>{translate("workspace.selectProject")}<br />
-                     <span style={{ color: "var(--text-dim)", marginRight: 6 }}>2.</span>{translate("workspace.addModels")}
+                     {!offerProviders && <><span style={{ color: "var(--text-dim)", marginRight: 6 }}>2.</span>{translate("workspace.addModels")}</>}
                   </div>
+                  {offerProviders && (
+                    <div className="model-onboarding-start">
+                      <ModelOnboarding onOpenModelsSettings={(target) => openSettingsSection("models", target)} />
+                    </div>
+                  )}
                 </div>
               </div>
             )
@@ -3240,11 +3252,13 @@ const handleExplorerRefresh = useCallback(() => {
         cwd={projectTrustCwd}
         sessionId={selectedSession?.id ?? null}
         initialSection={settingsSection}
+        modelsTarget={settingsModelsTarget}
         openAtHome={settingsOpenAtHome}
         quoteSelectionEnabled={quoteSelectionEnabled}
         onQuoteSelectionChange={handleQuoteSelectionChange}
         onClose={() => {
           setSettingsSection(null);
+          setSettingsModelsTarget(null);
           setModelsRefreshKey((key) => key + 1);
         }}
         onSessionReloaded={() => setSessionKey((key) => key + 1)}

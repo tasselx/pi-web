@@ -2553,7 +2553,8 @@ onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoMode
               fontFamily: "inherit",
               minHeight: compact ? 96 : 24,
               maxHeight: COMPOSER_MAX_HEIGHT,
-              overflow: "auto",
+              overflowX: "hidden",
+              overflowY: "hidden",
             }}
           />
 

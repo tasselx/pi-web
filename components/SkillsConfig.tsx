@@ -32,6 +32,7 @@ import {
   ConfigEmptyState,
   ConfigField,
   ConfigFooter,
+  ConfigFooterStatus,
   ConfigListAction,
   ConfigNotice,
   ConfigPanelShell,
@@ -104,6 +105,26 @@ export function applySkillToggleResults<
 /** What a refused toggle shows: a read-only file in the page's language, any other refusal as the route words it. */
 export function skillToggleError(result: Pick<SkillToggleResult, "error" | "code">, t: Translate): string | undefined {
   return result.code === "read_only" ? t("skills.readOnly") : result.error;
+}
+
+/**
+ * One line of the footer's diagnostics, worded as the Plugins panel words its
+ * own. A name collision's `path` is the file pi skipped, with nothing wrong in
+ * it, so that line names both copies: the one kept and the one skipped.
+ */
+export function skillDiagnosticText(
+  { type, message, path, collision }: SkillsResponse["diagnostics"][number],
+  cwd: string,
+  t: Translate,
+): string {
+  if (collision) {
+    return t("skills.nameCollision", {
+      name: collision.name,
+      kept: displayPathWithin(collision.winnerPath, cwd),
+      skipped: displayPathWithin(collision.loserPath, cwd),
+    });
+  }
+  return `${type}: ${path ? `${displayPathWithin(path, cwd)}: ` : ""}${message}`;
 }
 
 function updateKey(skill: Skill): string | null {
@@ -739,6 +760,7 @@ export function SkillsConfig({
 }) {
   const { t } = useI18n();
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [diagnostics, setDiagnostics] = useState<SkillsResponse["diagnostics"]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("skills", cwd));
@@ -774,6 +796,7 @@ export function SkillsConfig({
       const d = await readJsonOrThrow<Partial<SkillsResponse>>(res);
       const list = d.skills ?? [];
       setSkills(list);
+      setDiagnostics(d.diagnostics ?? []);
       setProjectResourcesLoaded(d.projectResourcesLoaded ?? true);
       setSelected((current) => {
         if (current && list.some((skill) => skill.filePath === current)) return current;
@@ -1259,7 +1282,7 @@ export function SkillsConfig({
         <ConfigFooter status={
             Object.values(updateStatuses).filter(
               (status) => status.state === "update-available",
-            ).length > 0 && (
+            ).length > 0 ? (
               <span style={{ fontSize: 12, color: "var(--warning)" }}>
                 {
                   Object.values(updateStatuses).filter(
@@ -1272,6 +1295,14 @@ export function SkillsConfig({
                    ? t("i18n.update")
                    : t("i18n.updates")}
               </span>
+            ) : diagnostics.length > 0 && (
+              <ConfigFooterStatus
+                tone={diagnostics.some((d) => d.type === "error") ? "error" : "warning"}
+                summary={diagnostics.length === 1
+                  ? t("plugins.diagnostic")
+                  : t("plugins.diagnostics", { count: diagnostics.length })}
+                details={diagnostics.map((d) => skillDiagnosticText(d, cwd, t))}
+              />
             )}
         >
           {!embedded && <ConfigButton onClick={onClose}>{t("i18n.close")}</ConfigButton>}

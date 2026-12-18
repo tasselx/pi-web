@@ -128,7 +128,7 @@ jobs:
 
           # 2. Access from other devices.
           $password = "ci-remote-password"
-          $entropy = [System.Text.Encoding]::UTF8.GetBytes("io.github.agegr.pi-web remote access")
+          $entropy = [System.Text.Encoding]::UTF8.GetBytes("io.github.tasselx.pi-web remote access")
           $sealed = [System.Security.Cryptography.ProtectedData]::Protect([System.Text.Encoding]::UTF8.GetBytes($password), $entropy, "CurrentUser")
           [System.IO.File]::WriteAllBytes((Join-Path $env:LOCALAPPDATA "Pi Web\remote-access-password"), $sealed)
           New-Item -Path "HKCU:\Software\Pi Web" -Force | Out-Null

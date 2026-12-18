@@ -7,8 +7,8 @@ Pi Web for Windows starts the Pi Web server and opens Pi Web in your browser.
 ## Install
 
 1. Download the zip for your PC:
-   - [x64 (most PCs)](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-windows-x64.zip)
-   - [Arm64 (Snapdragon and other Arm PCs)](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-windows-arm64.zip)
+   - [x64 (most PCs)](https://github.com/tasselx/pi-web/releases/latest/download/Pi-Web-windows-x64.zip)
+   - [Arm64 (Snapdragon and other Arm PCs)](https://github.com/tasselx/pi-web/releases/latest/download/Pi-Web-windows-arm64.zip)
 
    Not sure which? Settings → System → About: **System type** says x64 or ARM.
 2. Right-click the zip → **Extract All…**, and extract it to a folder you keep, such as your user folder. Not Program Files: Pi Web writes inside its own folder. The zip holds thousands of small files, which Windows' own extractor takes minutes over; [7-Zip](https://www.7-zip.org/), if you have it, is much faster.

@@ -7,8 +7,8 @@ Pi Web.app starts the Pi Web server and opens Pi Web in your browser.
 ## Install
 
 1. Download the zip for your Mac:
-   - [Apple silicon (M1 and later)](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-macos-arm64.zip)
-   - [Intel](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-macos-x64.zip)
+   - [Apple silicon (M1 and later)](https://github.com/tasselx/pi-web/releases/latest/download/Pi-Web-macos-arm64.zip)
+   - [Intel](https://github.com/tasselx/pi-web/releases/latest/download/Pi-Web-macos-x64.zip)
 
    Not sure which? Apple menu → About This Mac: **Chip** means Apple silicon, **Processor** means Intel.
 2. Open the zip and drag **Pi Web** into **Applications**.

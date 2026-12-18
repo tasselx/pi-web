@@ -62,7 +62,7 @@ namespace PiWeb
         /// Short enough to type on a phone; pi-web throttles wrong passwords
         /// (lib/auth-throttle.ts), which is what keeps guessing slow.
         public const int MinimumLength = 8;
-        static readonly byte[] Entropy = Encoding.UTF8.GetBytes("io.github.agegr.pi-web remote access");
+        static readonly byte[] Entropy = Encoding.UTF8.GetBytes("io.github.tasselx.pi-web remote access");
 
         static string PasswordPath
         {
@@ -132,7 +132,7 @@ namespace PiWeb
     {
         /// Set PI_WEB_UPDATE_URL to try it against a local copy of the feed.
         readonly string feed = Environment.GetEnvironmentVariable("PI_WEB_UPDATE_URL")
-            ?? "https://api.github.com/repos/agegr/pi-web/releases/latest";
+            ?? "https://api.github.com/repos/tasselx/pi-web/releases/latest";
         static readonly HttpClient Http = CreateClient();
 
         public AvailableUpdate Available { get; private set; }

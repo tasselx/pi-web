@@ -29,7 +29,7 @@ struct AvailableUpdate {
 final class Updater {
     /// Set PI_WEB_UPDATE_URL to try an update against a local copy of the feed.
     private let feed = URL(string: ProcessInfo.processInfo.environment["PI_WEB_UPDATE_URL"]
-        ?? "https://api.github.com/repos/agegr/pi-web/releases/latest")!
+        ?? "https://api.github.com/repos/tasselx/pi-web/releases/latest")!
     private var timer: Timer?
     private(set) var available: AvailableUpdate?
     var onAvailable: ((AvailableUpdate) -> Void)?

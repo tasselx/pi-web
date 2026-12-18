@@ -79,7 +79,7 @@ namespace PiWeb
 
             // Opening the app again opens the page, as on macOS.
             bool first;
-            single = new Mutex(true, @"Local\io.github.agegr.pi-web", out first);
+            single = new Mutex(true, @"Local\io.github.tasselx.pi-web", out first);
             if (!first)
             {
                 OpenUrl();
@@ -87,7 +87,7 @@ namespace PiWeb
             }
 
             // Something already answers there: most often a Pi Web that runs
-            // already (`npx @agegr/pi-web`, `pi-web`), so offer to open it.
+            // already (`npx @tasselx/pi-web`, `pi-web`), so offer to open it.
             if (PortInUse())
             {
                 var choice = Dialog.Show(L.T("port.inUse.title", port), L.T("port.inUse.detail"),
@@ -135,7 +135,7 @@ namespace PiWeb
             var payload = Path.Combine(appDir, "payload");
             var nodeDir = Path.Combine(payload, "node");
             var node = Path.Combine(nodeDir, "node.exe");
-            var script = Path.Combine(payload, "app", "node_modules", "@agegr", "pi-web", "bin", "pi-web.js");
+            var script = Path.Combine(payload, "app", "node_modules", "@tasselx", "pi-web", "bin", "pi-web.js");
             var preload = Path.Combine(payload, "exit-with-app.cjs");
             if (!File.Exists(node) || !File.Exists(script) || !File.Exists(preload))
                 throw new Exception(L.T("error.payloadMissing"));
@@ -177,7 +177,7 @@ namespace PiWeb
             // past the password. Here that is a folder unzipped where the user
             // cannot write.
             var password = RemoteAccess.Enabled ? RemoteAccess.Password : null;
-            var next = Path.Combine(payload, "app", "node_modules", "@agegr", "pi-web", ".next");
+            var next = Path.Combine(payload, "app", "node_modules", "@tasselx", "pi-web", ".next");
             var refused = password != null && !CanWrite(next);
             if (refused) password = null;
             if (password != null)

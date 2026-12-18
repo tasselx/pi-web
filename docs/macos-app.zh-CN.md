@@ -7,8 +7,8 @@ Pi Web.app 会启动 Pi Web 服务，并在浏览器中打开 Pi Web。
 ## 安装
 
 1. 下载适合你的 Mac 的 zip：
-   - [Apple 芯片（M1 及更新）](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-macos-arm64.zip)
-   - [Intel](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-macos-x64.zip)
+   - [Apple 芯片（M1 及更新）](https://github.com/tasselx/pi-web/releases/latest/download/Pi-Web-macos-arm64.zip)
+   - [Intel](https://github.com/tasselx/pi-web/releases/latest/download/Pi-Web-macos-x64.zip)
 
    不确定是哪种？打开苹果菜单 → 关于本机：显示**芯片**的是 Apple 芯片，显示**处理器**的是 Intel。
 2. 打开 zip，把 **Pi Web** 拖到**应用程序**文件夹。

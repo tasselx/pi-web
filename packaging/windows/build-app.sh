@@ -57,9 +57,9 @@ if [[ -n "${PI_WEB_TARBALL:-}" ]]; then
   spec="$(cd "$(dirname "$PI_WEB_TARBALL")" && pwd)/$(basename "$PI_WEB_TARBALL")"
   version="$(tar -xOzf "$spec" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).version")"
 else
-  spec="@agegr/pi-web@$version"
+  spec="@tasselx/pi-web@$version"
 fi
-echo "==> @agegr/pi-web@$version"
+echo "==> @tasselx/pi-web@$version"
 echo '{"private":true}' > "$payload/app/package.json"
 # The host's npm, told the target: it picks the Windows native packages
 # (next-swc, sharp) whatever system builds this.
@@ -79,7 +79,7 @@ find "$payload" \( -name "*.map" -o -name "._*" \) -type f -delete
 # the files: fewer to unzip, copy and delete). pi's own packages stay whole:
 # pi points the model at its README, docs and examples (getReadmePath,
 # getDocsPath), and pi-web is the app itself. Licenses stay everywhere.
-find "$payload" \( -path "*/node_modules/@earendil-works" -o -path "*/node_modules/@agegr" \) -prune -o \
+find "$payload" \( -path "*/node_modules/@earendil-works" -o -path "*/node_modules/@tasselx" \) -prune -o \
   -type f \( -name "*.d.ts" -o -name "*.d.mts" -o -name "*.d.cts" \
     -o -iname "README" -o -iname "README.md" -o -iname "README.markdown" -o -iname "README.txt" \
     -o -iname "CHANGELOG" -o -iname "CHANGELOG.md" -o -iname "CHANGELOG.markdown" -o -iname "CHANGELOG.txt" \

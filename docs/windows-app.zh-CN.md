@@ -7,8 +7,8 @@ Windows 版 Pi Web 会启动 Pi Web 服务，并在浏览器中打开 Pi Web。
 ## 安装
 
 1. 下载适合你的电脑的 zip：
-   - [x64（大多数电脑）](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-windows-x64.zip)
-   - [Arm64（骁龙等 Arm 电脑）](https://github.com/agegr/pi-web/releases/latest/download/Pi-Web-windows-arm64.zip)
+   - [x64（大多数电脑）](https://github.com/tasselx/pi-web/releases/latest/download/Pi-Web-windows-x64.zip)
+   - [Arm64（骁龙等 Arm 电脑）](https://github.com/tasselx/pi-web/releases/latest/download/Pi-Web-windows-arm64.zip)
 
    不确定是哪种？打开 设置 → 系统 → 系统信息：**系统类型**会写明 x64 或 ARM。
 2. 右键点击 zip → **全部解压缩…**，解压到一个长期保留的文件夹，例如你的用户文件夹。不要放在 Program Files 下：Pi Web 需要在自己的文件夹里写入文件。zip 里有几千个小文件，Windows 自带的解压要花几分钟；装了 [7-Zip](https://www.7-zip.org/) 的话用它解压会快很多。

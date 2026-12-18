@@ -734,11 +734,11 @@ test("the Debug button only toggles its panel, left of the session stats", () =>
   assert.match(button, /if \(!showChat\) return null;/);
   assert.notEqual(enLocale.messages["debug.title"], enLocale.messages["session.title"], "e2e finds the stats button by its own name");
 
-  // Desktop: after the chat's actions, in the bar's right-hand group (renderSessionBarEnd), first
-  // in it: right before the agents, branches and stats. The group's wrapper takes the free space,
-  // so neither the button nor the stats carry a margin of their own; without that group (no chat,
-  // or the Trajectory view) the file toggle is right-aligned.
-  assert.match(shellSource, /\{renderChatToolbarActions\(false\)\}\s*\{renderSessionBarEnd\(\)\}/);
+  // Desktop: after the chat's actions, the session title (while the sidebar is hidden) and then
+  // the bar's right-hand group (renderSessionBarEnd), whose wrapper takes the free space. The
+  // Debug button comes first in it, right before the agents, branches and stats; without that
+  // group (no chat, or the Trajectory view) the file toggle is right-aligned.
+  assert.match(shellSource, /\{renderChatToolbarActions\(false\)\}\s*\{renderTopBarSessionTitle\(\)\}\s*\{renderSessionBarEnd\(\)\}/);
   const barEnd = between(shellSource, "const renderSessionBarEnd = () => {", "const renderSessionStatsButton");
   assert.match(barEnd, /marginLeft: "auto"/);
   assert.match(barEnd, /\{renderDebugButton\(false\)\}\s*\{renderSessionPanelButtons\(false\)\}\s*\{renderSessionStatsButton\(false\)\}/);

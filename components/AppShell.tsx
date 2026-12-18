@@ -8,6 +8,7 @@ import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useLeaveGuard } from "@/hooks/useLeaveGuard";
 import { OpenSessionContext } from "./open-session-context";
 import { SessionSidebar, type SelectSessionOptions, type SessionSidebarControl } from "./SessionSidebar";
+import { sessionRowTitle } from "./SessionTree";
 import { ChatWindow } from "./ChatWindow";
 import { ChatViewTabs, type ChatView } from "./ChatViewTabs";
 import { LazyTrajectoryView, loadTrajectoryView } from "./trajectory/LazyTrajectoryView";
@@ -58,7 +59,7 @@ import { setupPushSubscription } from "@/lib/push-client";
 import { startPageVisibilityTracking } from "@/lib/page-debug";
 import type { DebugClientSession } from "@/lib/debug-types";
 import { getInitialNavigation, linkedSessionId, withTabOpen } from "@/lib/initial-navigation";
-import { sidebarOpenAtBreakpoint, toggleSidebarOpen } from "@/lib/sidebar-open";
+import { SIDEBAR_SETTLE_MS, sidebarOpenAtBreakpoint, sidebarSearchQuery, toggleSidebarOpen } from "@/lib/sidebar-open";
 import { forgetRequestedCwd } from "@/lib/forget-requested-cwd";
 import { clearTabOpenSession, getTabOpen, setTabOpenNewSession, setTabOpenSession } from "@/lib/tab-session";
 import { mergeCatalogRow } from "./session-catalog-helpers";
@@ -323,6 +324,12 @@ export function AppShell() {
   const [topBarImportSessionOpen, setTopBarImportSessionOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => !initialNavigation.sidebarCollapsed);
   const desktopSidebarOpenRef = useRef(!initialNavigation.sidebarCollapsed);
+  // True once a closing sidebar has finished its slide: CSS stops rendering the
+  // panel's contents from then on (`sidebar-settled`), which takes the tree, the
+  // file explorer and the toolbar out of style, layout and paint. It is state, so
+  // it must be cleared before the panel is drawn again — in the same commit, or
+  // the reopening frame shows an empty panel.
+  const [sidebarSettled, setSidebarSettled] = useState(false);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelExpanded, setRightPanelExpanded] = useState(false);
   const rightPanelFullWidth = rightPanelOpen && rightPanelExpanded && !isMobile;
@@ -398,6 +405,32 @@ export function AppShell() {
   useEffect(() => {
     setMobileSidebarReady(true);
   }, []);
+  // A closing sidebar keeps drawing until its slide is over (200 ms on a desktop,
+  // 250 ms on a phone), then CSS stops rendering its contents — the tree, the file
+  // explorer and the toolbar leave style, layout and paint until it is opened
+  // again, while their state and scroll positions stay. Cleared in a layout effect
+  // so the reopening commit already paints the panel.
+  useLayoutEffect(() => {
+    if (sidebarOpen) setSidebarSettled(false);
+  }, [sidebarOpen]);
+  useEffect(() => {
+    if (sidebarOpen) return;
+    const timer = setTimeout(() => setSidebarSettled(true), SIDEBAR_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [sidebarOpen]);
+  // The address carries this tab's choice (`?sidebar=collapsed`), which is what a
+  // reload reads (`getInitialNavigation()`): one tab's toggle never reaches
+  // another's, and nothing has to be restored after the first paint. Keyed on the
+  // query too — a session pick rebuilds it and would otherwise drop the parameter —
+  // and the desktop only: a phone's drawer closes on every pick, and that is not a
+  // choice to write into its address.
+  useEffect(() => {
+    if (isMobile) return;
+    const query = sidebarSearchQuery(searchParams.toString(), sidebarOpen);
+    if (query === null) return;
+    const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [isMobile, router, searchParams, sidebarOpen]);
   useEffect(() => {
     if (!rightPanelOpen) return;
     reclampSidebarWidth();
@@ -1837,6 +1870,7 @@ const handleExplorerRefresh = useCallback(() => {
         onNewSession={handleNewSession}
         controlRef={sidebarControlRef}
         onNewSessionContextChange={handleSidebarNewSessionContext}
+        visible={sidebarOpen}
         initialSessionId={initialSessionId}
         initialSessionLinked={initialLinkedSessionId !== null}
         skipInitialProjectSelection={initialNavigation.requestedCwd !== null}
@@ -2360,6 +2394,37 @@ const handleExplorerRefresh = useCallback(() => {
     );
   };
 
+  // The session's title in the bar's free space, right of the chat's actions: with the
+  // sidebar hidden its row is off screen, so this is the only place the chat is named.
+  // Desktop only (a phone's bar has no room to spare), and only while a session shows.
+  // It grows into what the Debug button's auto margin would take. The outer span owns
+  // the room and can shrink to nothing; the inner one carries the padding and the
+  // ellipsis, so a bar too narrow for any text costs the cells after it nothing.
+  const renderTopBarSessionTitle = () => {
+    if (isMobile || sidebarOpen || !selectedSession) return null;
+    const title = sessionRowTitle(selectedSession);
+    return (
+      <span style={{ flex: 1, minWidth: 0, alignSelf: "stretch", display: "flex", alignItems: "center", overflow: "hidden" }}>
+        <span
+          className="top-bar-session-title"
+          title={title}
+          style={{
+            minWidth: 0,
+            padding: "0 12px",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            fontSize: 12,
+            fontWeight: 500,
+            color: "var(--text)",
+          }}
+        >
+          {title}
+        </span>
+      </span>
+    );
+  };
+
   // Icon only, right of the chat's actions. On a desktop it is the first of the bar's right-hand
   // group (renderSessionBarEnd), whose wrapper takes the free space, so it needs no margin of its
   // own and sits left of the agents, branches and session stats. It only opens or closes its
@@ -2517,7 +2582,7 @@ const handleExplorerRefresh = useCallback(() => {
         ref={sidebarResizer.panelRef}
         id="session-sidebar"
         inert={rightPanelFullWidth}
-        className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
+        className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${sidebarSettled && !sidebarOpen ? " sidebar-settled" : ""}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
         style={{
           "--sidebar-width": `${sidebarResizer.width}px`,
           background: "var(--bg-panel)",
@@ -2656,6 +2721,7 @@ const handleExplorerRefresh = useCallback(() => {
             <>
               {renderProjectTrustWarning(false)}
               {renderChatToolbarActions(false)}
+              {renderTopBarSessionTitle()}
               {renderSessionBarEnd()}
             </>
           )}

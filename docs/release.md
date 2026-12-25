@@ -84,7 +84,7 @@ gh run list --workflow release.yml --limit 3
 gh run watch <run-id> --exit-status
 ```
 
-The same push to `main` also redeploys the demo (`demo-pages.yml`), since the release commit changes `package.json`.
+The same push to `main` also redeploys the home page and the demo (`site-pages.yml`), since the release commit changes `package.json`.
 
 A newly published version may take a few minutes to show up (the publish step says so itself). `npm view @tasselx/pi-web@<version> version` can return E404 and `npm view @tasselx/pi-web version` can show the previous version even though the publish step printed `+ @tasselx/pi-web@<version>`. This is registry propagation, not a failed publish: do not publish again. Poll the registry until the version appears:
 
@@ -214,7 +214,7 @@ git ls-remote --tags origin
 
 Expected:
 
-- The `Release & Publish` run for the tag and the `CI` run for the release commit succeeded. `Demo`, which the release commit triggers because it changes `package.json`, should be green too.
+- The `Release & Publish` run for the tag and the `CI` run for the release commit succeeded. `Site`, which the release commit triggers because it changes `package.json`, should be green too.
 - GitHub Release exists, carries the notes from step 6 and is not a draft unless intentionally published as one.
 - npm exact version resolves and `latest` points at it (allow a few minutes, see step 4).
 - `git ls-remote --tags origin` shows no tag you did not mean to publish.

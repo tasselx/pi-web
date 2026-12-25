@@ -14,6 +14,7 @@ import AppKit
 
 let appName = "Pi Web"
 let defaultPort = "30141"
+let releasesURL = URL(string: "https://github.com/tasselx/pi-web/releases")!
 
 /// Text in the user's macOS language, from the bundle's <lang>.lproj/Localizable.strings
 /// (the languages of Pi Web's own interface). The app name is never translated.
@@ -30,11 +31,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var serverRemote = false
     private var afterStop: (() -> Void)?
     private var statusItem: NSStatusItem?
+    /// Check for Updates, or once one is found, Update to <version>.
     private var updateItem: NSMenuItem?
+    private var checking = false
     /// From Update to the new app's start: one update at a time, and no
     /// server restart from the π menu in between.
     private var updating = false
     private var remoteItem: NSMenuItem?
+    private var portItem: NSMenuItem?
+    private var loginItem: NSMenuItem?
+    /// Opened by macOS at login: the first server start opens no page.
+    private var openedAtLogin = false
     private static let remoteDetailTag = 7
     private let updater = Updater()
     private var quitting = false
@@ -44,10 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var serverURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        port = ProcessInfo.processInfo.environment["PORT"] ?? defaultPort
-        if isPortInUse(port) {
-            portInUse()
-            return
+        openedAtLogin = LoginItem.openedApp
+        LoginItem.restoreAfterUpdate()
+        port = Port.initial
+        while Port.isInUse(port) {
+            guard let other = portInUse() else { return }
+            Port.stored = other
+            port = other
         }
         buildStatusItem()
         DispatchQueue.global(qos: .userInitiated).async {
@@ -66,33 +76,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// Something already answers on the port: most often a Pi Web that is
     /// running already (this app, or `pi-web` from npm), so offer to open it.
-    private func isPortInUse(_ port: String) -> Bool {
-        guard let number = UInt16(port), number > 0 else { return false }
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = number.bigEndian
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        return withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+    /// Returns the port to use instead, or nil when the app quits.
+    private func portInUse() -> String? {
+        while true {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = L("port.inUse.title", port)
+            alert.informativeText = L("port.inUse.detail")
+            alert.addButton(withTitle: L("port.inUse.open"))
+            alert.addButton(withTitle: L("port.inUse.other"))
+            alert.addButton(withTitle: L("button.quit"))
+            let choice = alert.runModal()
+            if choice == .alertSecondButtonReturn {
+                if let other = askPort(L("port.otherTitle"), L("port.otherDetail"), L("button.ok"), Port.suggestion(after: port)) {
+                    return other
+                }
+                continue
             }
+            if choice == .alertFirstButtonReturn { NSWorkspace.shared.open(serverURL) }
+            quitting = true
+            NSApp.terminate(nil)
+            return nil
         }
     }
 
-    private func portInUse() {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = L("port.inUse.title", port)
-        alert.informativeText = L("port.inUse.detail")
-        alert.addButton(withTitle: L("port.inUse.open"))
-        alert.addButton(withTitle: L("button.quit"))
-        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(serverURL) }
-        quitting = true
-        NSApp.terminate(nil)
+    @objc private func changePort() {
+        guard let chosen = askPort(L("port.title"), L("port.detail"), L("remote.changeButton"), port), chosen != port else { return }
+        Port.stored = chosen
+        port = chosen
+        restartServer(opensPage: true)
+    }
+
+    /// A port the server can take, or the current one unchanged.
+    private func askPort(_ title: String, _ detail: String, _ button: String, _ initial: String) -> String? {
+        var text = initial
+        var problem: String?
+        while true {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = problem.map { detail + "\n\n" + $0 } ?? detail
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+            field.stringValue = text
+            alert.accessoryView = field
+            alert.addButton(withTitle: button)
+            alert.addButton(withTitle: L("button.cancel"))
+            alert.window.initialFirstResponder = field
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            text = field.stringValue.trimmingCharacters(in: .whitespaces)
+            guard let number = Int(text), Port.range.contains(number) else {
+                problem = L("port.invalid")
+                continue
+            }
+            if (String(number) == port && server != nil) || Port.isAvailable(number) { return String(number) }
+            problem = L("port.unavailable", String(number))
+        }
     }
 
     // MARK: Runtime
@@ -144,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// A downloaded app carries the browser's quarantine flag on every file
     /// inside, and the copy keeps it. The user's Open Anyway covered the app,
     /// whose signature seals the payload, but each native module the server
-    /// later loads (next-swc, node-pty, sharp) would be checked again on its
+    /// later loads (node-pty) would be checked again on its
     /// own and refused with "library load disallowed by system policy".
     private func clearQuarantine(_ root: URL) {
         let attribute = "com.apple.quarantine"
@@ -155,7 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
-    private func startServer(runtime: URL) throws {
+    /// `opensPage`: at a new address the open pages are gone, so pi-web.js opens
+    /// one even in an app that an update started with PI_WEB_NO_OPEN (relaunch).
+    private func startServer(runtime: URL, opensPage: Bool = false) throws {
         let env = serverEnvironment(runtime: runtime)
 
         let logs = FileManager.default.homeDirectoryForCurrentUser
@@ -170,10 +210,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         process.arguments = [
             "-r", runtime.appendingPathComponent("exit-with-app.cjs").path,
             runtime.appendingPathComponent("app/node_modules/@tasselx/pi-web/bin/pi-web.js").path,
+            // The page this app opens, and the port check before it, use this
+            // one, whatever PORT the user's shell sets.
+            "--port", port,
         ]
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         var serverEnv = env
         serverEnv["PI_WEB_APP_PID"] = String(getpid())  // read by exit-with-app.cjs
+        if opensPage { serverEnv.removeValue(forKey: "PI_WEB_NO_OPEN") }
+        if runtimeURL == nil && openedAtLogin { serverEnv["PI_WEB_NO_OPEN"] = "1" }
         process.environment = serverEnv
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = log
@@ -189,19 +234,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         if runtimeURL == nil {
             updater.onAvailable = { [weak self] update in self?.updateAvailable(update) }
-            updater.start()
+            // At login the network may not be up yet, and a failed check
+            // waits a day for the next one.
+            updater.start(after: openedAtLogin ? 5 * 60 : 0)
         }
         runtimeURL = runtime
     }
 
-    /// An app opened from Finder gets launchd's bare PATH. pi's bash tool and
-    /// the terminals need the one the user's login shell builds (Homebrew,
-    /// nvm, ...). The bundled Node comes last, so a Node the user installed
-    /// still wins for their own projects.
+    /// An app opened from Finder gets launchd's bare environment. pi's bash
+    /// tool and the terminals need the one a shell in Terminal has: the PATH
+    /// and variables (API keys, Homebrew, nvm, conda, ...) the user's profile
+    /// and rc files set, as with `pi-web` run from a terminal. The bundled
+    /// Node comes last in PATH, so a Node the user installed still wins for
+    /// their own projects.
     private func serverEnvironment(runtime: URL) -> [String: String] {
+        let node = runtime.appendingPathComponent("node/bin/node")
         var env = ProcessInfo.processInfo.environment
-        let shellPath = loginShellPath() ?? env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-        env["PATH"] = shellPath + ":" + runtime.appendingPathComponent("node/bin").path
+        if let shellEnv = userShellEnvironment(node: node) {
+            env.merge(shellEnv) { _, shell in shell }
+        }
+        env["PATH"] = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin") + ":" + node.deletingLastPathComponent().path
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
         // The π menu's switch alone decides where the server listens: a
         // PI_WEB_HOSTNAME or PI_WEB_PASSWORD this app inherited (launchctl
@@ -233,12 +285,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         return true
     }
 
-    private func loginShellPath() -> String? {
+    /// The environment of an interactive login shell, as Terminal opens one:
+    /// `-l` reads the profile (~/.zprofile), `-i` the rc file (~/.zshrc). The
+    /// bundled Node prints it as JSON, so values with newlines survive and
+    /// any shell (zsh, bash, fish) can run the command.
+    private func userShellEnvironment(node: URL) -> [String: String]? {
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        let marker = "__PI_WEB_PATH__"
+        let marker = "__PI_WEB_ENV__"
+        let quotedNode = "'" + node.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let script = "process.stdout.write(\"\(marker)\"+JSON.stringify(process.env)+\"\(marker)\")"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: shell)
-        process.arguments = ["-l", "-c", "printf '\(marker)%s\(marker)' \"$PATH\""]
+        process.arguments = ["-i", "-l", "-c", "\(quotedNode) -e '\(script)'"]
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
@@ -246,7 +304,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         // Done at the closing marker, not at end of file: a background job the
         // profile starts can keep the pipe open long after the shell exits.
-        // A profile that waits for input gets 5 seconds, then the default PATH.
+        // A profile or rc file that waits for input gets 5 seconds, then the
+        // app keeps launchd's environment.
         let lock = NSLock()
         var buffer = Data()
         var finished = false
@@ -277,7 +336,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         lock.lock()
         defer { lock.unlock() }
         finished = true
-        return parsed()
+        guard let json = parsed()?.data(using: .utf8),
+              var env = (try? JSONSerialization.jsonObject(with: json)) as? [String: String]
+        else { return nil }
+        // That shell's own bookkeeping, not the user's settings.
+        for name in ["PWD", "OLDPWD", "SHLVL", "_"] { env.removeValue(forKey: name) }
+        return env
     }
 
     private func serverExited(status: Int32) {
@@ -313,14 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     // MARK: Update
 
     private func updateAvailable(_ update: AvailableUpdate) {
-        guard !updating, let menu = statusItem?.menu else { return }
-        if updateItem == nil {
-            let item = NSMenuItem(title: "", action: #selector(updateClicked), keyEquivalent: "")
-            item.target = self
-            menu.insertItem(item, at: 0)
-            menu.insertItem(.separator(), at: 1)
-            updateItem = item
-        }
+        guard !updating else { return }
         updateItem?.title = L("update.menu", update.version)
         // A red dot on the π, not an alert: nothing interrupts. Clicking the
         // menu item still asks before the restart.
@@ -330,14 +387,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func updateClicked() {
-        if let update = updater.available { offerUpdate(update) }
+        if let update = updater.available { offerUpdate(update) } else { checkForUpdates() }
+    }
+
+    /// The user asked, so this check answers in a dialog whatever it finds.
+    private func checkForUpdates() {
+        checking = true
+        updateItem?.title = L("update.checking")
+        Task { @MainActor in
+            var failed = false
+            do { try await updater.checkNow() } catch { failed = true }
+            checking = false
+            guard !quitting else { return }
+            // The daily check may have found one meanwhile.
+            if let update = updater.available {
+                updateAvailable(update)
+                updateSeen()
+                return offerUpdate(update)
+            }
+            updateItem?.title = L("update.checkMenu")
+            if failed {
+                notice(L("update.checkFailed"), L("update.tryLater"))
+            } else {
+                notice(L("update.upToDate", Updater.currentVersion), "")
+            }
+        }
+    }
+
+    @objc private func openReleases() {
+        NSWorkspace.shared.open(releasesURL)
     }
 
     /// The menu enables its items itself (autoenablesItems), so an item's
     /// isEnabled set by hand does not hold: it asks here instead.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(updateClicked), #selector(toggleRemoteAccess), #selector(changePassword):
+        case #selector(updateClicked):
+            return !updating && !checking
+        case #selector(toggleRemoteAccess), #selector(changePassword), #selector(changePort):
             return !updating
         default:
             return true
@@ -354,12 +441,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if alert.runModal() == .alertFirstButtonReturn { install(update) }
     }
 
+    /// Opened where it was downloaded, the app runs from a read-only copy at
+    /// a random path, which cannot be replaced.
+    private static var isTranslocated: Bool { Bundle.main.bundleURL.path.contains("/AppTranslocation/") }
+
     private func install(_ update: AvailableUpdate) {
         guard !updating else { return }
         let appURL = Bundle.main.bundleURL
-        // Opened where it was downloaded, the app runs from a read-only
-        // translocated copy that cannot be replaced.
-        guard !appURL.path.contains("/AppTranslocation/") else {
+        guard !Self.isTranslocated else {
             return notice(L("update.failed"), L("update.moveFirst"))
         }
         updating = true
@@ -377,6 +466,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// The only part that stops the server: everything that can fail
     /// without it already passed.
     private func swap(to newApp: URL, at appURL: URL) {
+        // Asked of the app that registered, before another takes its place.
+        let startsAtLogin = LoginItem.enabled
         stopServer {
             do {
                 _ = try FileManager.default.replaceItemAt(appURL, withItemAt: newApp)
@@ -385,14 +476,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 if let update = self.updater.available { self.updateFailed(error, update) }
                 return
             }
-            self.relaunch(appURL)
+            self.relaunch(appURL, startsAtLogin: startsAtLogin)
         }
     }
 
     /// Starts the new app once this one is gone. It runs the new binary
     /// directly so it keeps this process's environment, and opens no browser
     /// tab: the pages already open reconnect by themselves.
-    private func relaunch(_ appURL: URL) {
+    private func relaunch(_ appURL: URL, startsAtLogin: Bool) {
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
         helper.arguments = [
@@ -401,6 +492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ]
         var env = ProcessInfo.processInfo.environment
         env["PI_WEB_NO_OPEN"] = "1"
+        if startsAtLogin { LoginItem.passOn(to: &env) }
         helper.environment = env
         helper.standardInput = FileHandle.nullDevice
         helper.standardOutput = FileHandle.nullDevice
@@ -451,6 +543,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.addItem(withTitle: L("menu.showLog"), action: #selector(showLog), keyEquivalent: "")
         menu.addItem(.separator())
         remoteItem = menu.addItem(withTitle: L("remote.menu"), action: #selector(toggleRemoteAccess), keyEquivalent: "")
+        portItem = menu.addItem(withTitle: "", action: #selector(changePort), keyEquivalent: "")
+        loginItem = menu.addItem(withTitle: L("login.menu"), action: #selector(toggleLoginItem), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "\(appName) \(Updater.currentVersion)", action: #selector(openReleases), keyEquivalent: "")
+        updateItem = menu.addItem(withTitle: L("update.checkMenu"), action: #selector(updateClicked), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: L("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         for entry in menu.items where entry.action != #selector(NSApplication.terminate(_:)) { entry.target = self }
@@ -462,6 +559,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// The remote access lines follow the switch and the current network:
     /// rebuilt each time the menu opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        portItem?.title = L("port.menu", port)
+        loginItem?.state = LoginItem.enabled ? .on : .off
         guard let remoteItem else { return }
         for item in menu.items where item.tag == Self.remoteDetailTag { menu.removeItem(item) }
         remoteItem.state = serverRemote ? .on : .off
@@ -479,6 +578,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         for item in menu.items[(menu.index(of: remoteItem) + 1)...index] {
             item.tag = Self.remoteDetailTag
             item.target = self
+        }
+    }
+
+    // MARK: Start at login
+
+    @objc private func toggleLoginItem() {
+        do {
+            if LoginItem.enabled { return try LoginItem.disable() }
+            // macOS would register the translocated copy, gone at the next login.
+            guard !Self.isTranslocated else { return notice(L("login.failed"), L("login.moveFirst")) }
+            try LoginItem.enable()
+        } catch {
+            notice(L("login.failed"), error.localizedDescription)
         }
     }
 
@@ -550,10 +662,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     /// The new address and password take effect only in a new server.
-    private func restartServer() {
+    private func restartServer(opensPage: Bool = false) {
         guard let runtime = runtimeURL else { return }
         stopServer {
-            do { try self.startServer(runtime: runtime) } catch { self.fail(error.localizedDescription) }
+            do { try self.startServer(runtime: runtime, opensPage: opensPage) } catch { self.fail(error.localizedDescription) }
         }
     }
 
@@ -590,6 +702,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Opening the menu is seeing the update: the dot goes, for this version
     /// for good; the menu item stays.
     func menuWillOpen(_ menu: NSMenu) {
+        updateSeen()
+    }
+
+    private func updateSeen() {
         guard let update = updater.available,
               UserDefaults.standard.string(forKey: Self.seenUpdateKey) != update.version else { return }
         UserDefaults.standard.set(update.version, forKey: Self.seenUpdateKey)

@@ -64,3 +64,33 @@ test("a long title is the row's own cut, and an emoji is never left in half", ()
   assert.equal(emojiTitle, `${"a".repeat(49)}\u{1F680}`);
   assert.equal(emojiTitle.isWellFormed(), true);
 });
+
+test("the desktop bar's text labels give way when the bar itself is too narrow", async () => {
+  const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(css, /\.top-bar-actions \{\s*container-type: inline-size;\s*\}/);
+  assert.match(css, /@container \(max-width: 879px\) \{\s*\.top-bar-label \{\s*display: none;\s*\}\s*\}/);
+  assert.match(
+    source,
+    /<div className="top-bar-actions" style=\{\{ flex: 1, minWidth: 0, height: "100%", display: "flex", alignItems: "stretch" \}\}>\s*\{renderProjectTrustWarning\(false\)\}\s*\{renderChatToolbarActions\(false\)\}\s*\{renderTopBarSessionTitle\(\)\}\s*\{renderSessionBarEnd\(\)\}\s*<\/div>/,
+  );
+  // Labels this bar still draws carry top-bar-label (Agents and branches stay icon-only by design;
+  // history is not on this bar at all, the Chat | Trajectory tabs replace it).
+  const actions = body("renderChatToolbarActions", "  // 代理切换器和分支按钮");
+  const trust = body("renderProjectTrustWarning", "// While subagents run");
+  assert.match(trust, /<span className=\{mobileBanner \? undefined : "top-bar-label"\}>\{translate\("trust.resourcesNotLoaded"\)\}<\/span>/);
+  assert.match(actions, /<ChatViewTabs/);
+  assert.doesNotMatch(actions, /history\.|data-mobile-toolbar-action=\{mobile \? "history"/);
+  assert.doesNotMatch(source, /handleViewFullHistory/);
+});
+
+test("the size container holds none of the bar's fixed panels, so they open where they did", () => {
+  const actions = body("renderChatToolbarActions", "  // 代理切换器和分支按钮");
+  assert.doesNotMatch(actions, /<BranchNavigator/);
+  assert.doesNotMatch(actions, /position: "fixed"/);
+  const barGroup = body("renderSessionBarEnd", "  const renderSessionStatsButton");
+  assert.doesNotMatch(barGroup, /<BranchNavigator/);
+  assert.doesNotMatch(barGroup, /position: "fixed"/);
+  const group = source.slice(source.indexOf('<div className="top-bar-actions"'), source.indexOf("</div>", source.indexOf('<div className="top-bar-actions"')));
+  assert.doesNotMatch(group, /BranchNavigator|position: "fixed"/);
+  assert.match(source, /<\/div>\s*\)\}\s*\{!isMobile && renderMainFileToggle\(false\)\}\s*\{sessionHasBranches && \(\s*<BranchNavigator[^>]*containerRef=\{topBarRef\}/);
+});

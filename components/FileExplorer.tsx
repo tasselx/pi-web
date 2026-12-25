@@ -30,7 +30,7 @@ import {
   type UploadResponse,
 } from "@/lib/file-upload-client";
 import { formatImageBytes } from "@/lib/model-image-limits";
-import { buildSearchTree, type SearchTreeNode } from "@/lib/search-tree";
+import { buildSearchTree, firstShownFile, type SearchTreeNode } from "@/lib/search-tree";
 import type { FileTreeHiddenReason } from "@/lib/file-tree-visibility";
 import { createExpandedPathsMemory } from "@/lib/file-tree-expansion";
 import { loadChangesViewMode, saveChangesViewMode, type ChangesViewMode } from "@/lib/sidebar-prefs";
@@ -356,6 +356,17 @@ async function fetchEntries(dirPath: string, showHidden = false): Promise<FileNo
   }));
 }
 
+/**
+ * What a tree refresh does to a folder's listing: an open folder lists again,
+ * a collapsed one forgets it and lists when next opened (a file dropped onto
+ * its row). An open folder whose listing failed asks again too, as the network
+ * may be back; one never listed has nothing to refresh.
+ */
+export function listingOnRefresh(folder: { open: boolean; loaded: boolean; loading: boolean; failed: boolean }): "list" | "forget" | null {
+  if (folder.loaded) return folder.open ? "list" : "forget";
+  return folder.open && folder.failed && !folder.loading ? "list" : null;
+}
+
 // Sends the target the operator was shown, so a link pointed elsewhere since
 // the listing is refused instead of granting a directory nobody looked at.
 async function allowOutsideLink(linkPath: string, target: string): Promise<void> {
@@ -505,11 +516,12 @@ export function TreeNode({
   const loadChildren = useCallback(async (force = false) => {
     if (loaded && !force) return;
     setLoading(true);
-    setLoadError(null);
     try {
       const entries = await fetchEntries(node.fullPath, showHidden);
       setChildren(entries);
       setLoaded(true);
+      // Cleared only now, so a retry that fails again keeps its line in place.
+      setLoadError(null);
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
@@ -537,12 +549,12 @@ export function TreeNode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Re-fetch children when the tree refreshes: an open directory now, a
-  // collapsed one when it next opens (a file dropped onto its row).
+  // Re-fetch children when the tree refreshes (see listingOnRefresh).
   useEffect(() => {
-    if (refreshToken === undefined || !loaded || pendingLinkTarget) return;
-    if (open) loadChildren(true);
-    else setLoaded(false);
+    if (refreshToken === undefined || pendingLinkTarget) return;
+    const action = listingOnRefresh({ open, loaded, loading, failed: loadError !== null });
+    if (action === "list") loadChildren(true);
+    else if (action === "forget") setLoaded(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshToken]);
 
@@ -605,7 +617,7 @@ export function TreeNode({
         } : undefined}
         draggable={Boolean(manage) && !renaming}
         onDragStart={manage ? (event) => {
-          // Dropped onto the composer, it becomes an @ mention (useDragDrop).
+          // Dropped onto the composer, it becomes a mention (useDragDrop).
           const mention = buildAtMentionText(getRelativeFilePath(node.fullPath, cwd), node.isDir);
           event.dataTransfer.setData(FILE_ENTRY_DRAG_MIME, fileEntryDragData(node.fullPath, mention));
           event.dataTransfer.setData("text/plain", mention);
@@ -1157,6 +1169,9 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState(false);
   const [searchExpanded, setSearchExpanded] = useState<Set<string>>(new Set());
+  // The query `searchPaths` answers, and one whose Enter waits for its results.
+  const searchPathsQueryRef = useRef<string | null>(null);
+  const [searchEnterQuery, setSearchEnterQuery] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [fileDragActive, setFileDragActive] = useState(false);
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
@@ -1194,9 +1209,13 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     const timer = setTimeout(() => {
       fetch(`/api/file-index?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}`, { signal: controller.signal })
         .then((response) => response.ok ? response.json() as Promise<{ matches?: FileIndexEntry[] }> : Promise.reject(new Error("Search failed")))
-        .then((data) => setSearchPaths((data.matches ?? []).filter((entry) => !entry.isDir).map((entry) => entry.path)))
+        .then((data) => {
+          searchPathsQueryRef.current = query;
+          setSearchPaths((data.matches ?? []).filter((entry) => !entry.isDir).map((entry) => entry.path));
+        })
         .catch(() => {
           if (!controller.signal.aborted) {
+            searchPathsQueryRef.current = query;
             setSearchPaths([]);
             setSearchError(true);
           }
@@ -1245,6 +1264,21 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     });
     return buildSearchTree(searchPaths).map(toFileNode);
   }, [cwd, searchPaths]);
+
+  // An Enter typed before its results landed opens the first one now, unless
+  // the text changed or the search closed meanwhile. Landing results open
+  // every folder holding a match, so the tree's first file is the one on top.
+  useEffect(() => {
+    if (searchEnterQuery === null) return;
+    if (!fileSearchOpen || searchEnterQuery !== searchQuery.trim()) {
+      setSearchEnterQuery(null);
+      return;
+    }
+    if (searchLoading || searchPathsQueryRef.current !== searchEnterQuery) return;
+    setSearchEnterQuery(null);
+    const file = firstShownFile(searchRoots, () => true);
+    if (file) onOpenFile(file.fullPath, file.name);
+  }, [fileSearchOpen, onOpenFile, searchEnterQuery, searchLoading, searchQuery, searchRoots]);
 
   const gitStatusByPath = useMemo(() => new Map(
     gitFiles.map((status) => [normalizeFilePathSlashes(status.filePath), status]),
@@ -1697,11 +1731,16 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, [cwd, refreshKey, treeRefreshKey, showHidden]);
 
   // Files changed outside pi-web (an editor, a terminal) show up once the
-  // window is back in front (#1144).
+  // window is back in front (#1144), and a listing that failed offline once
+  // the network is back.
   useEffect(() => {
     const refresh = () => setTreeRefreshKey((key) => key + 1);
     window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+    };
   }, []);
 
   useEffect(() => {
@@ -1810,6 +1849,21 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                // Opens the first file as the tree shows it, as a click on it
+                // would; an Enter that ends an IME composition stays the IME's.
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                const query = searchQuery.trim();
+                if (!query) return;
+                if (searchLoading || searchPathsQueryRef.current !== query) {
+                  setSearchEnterQuery(query);
+                  return;
+                }
+                const file = firstShownFile(searchRoots, (folder) => searchExpanded.has(folder.fullPath));
+                if (file) onOpenFile(file.fullPath, file.name);
+                return;
+              }
               if (event.key !== "Escape") return;
               // Handled here: the debug panel and other document listeners leave this Escape alone.
               event.preventDefault();

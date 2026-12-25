@@ -119,7 +119,7 @@ PI_WEB_PASSWORD='足够长的随机密码' pi-web --hostname 0.0.0.0
 
 ### Docker
 
-每个版本都会向 `ghcr.io/agegr/pi-web` 发布镜像，见 [Running Pi Web in Docker](./docker.md)。
+本 fork 不发布容器镜像：请在源码目录用 `docker compose up --build` 构建。Compose 示例和需要保留的数据卷见 [Running Pi Web in Docker](./docker.md)。
 
 ### HTTP 代理
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -145,8 +145,8 @@ export async function exportSessionContent(
     };
   }
 
-  const tempDir = join(tmpdir(), "pi-web-export");
-  mkdirSync(tempDir, { recursive: true });
+  // 每次导出用自己的私有临时目录（mkdtempSync 原子创建），并发导出互不干扰，导完整个目录删掉。
+  const tempDir = mkdtempSync(join(tmpdir(), "pi-web-export-"));
   const outputPath = join(tempDir, `${randomUUID()}.html`);
   try {
     const html = await exportSessionHtmlToFile(filePath, outputPath);
@@ -156,6 +156,6 @@ export async function exportSessionContent(
       fileName: `pi-session-${sessionBase}.html`,
     };
   } finally {
-    rmSync(outputPath, { force: true });
+    rmSync(tempDir, { recursive: true, force: true });
   }
 }

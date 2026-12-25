@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBackToClose } from "@/hooks/useBackToClose";
 import { useI18n } from "@/hooks/useI18n";
 import type { MessageKey } from "@/lib/i18n/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -44,6 +45,7 @@ import { HotkeysSectionsList } from "./HotkeysDialog";
 import { ModelsConfig } from "./ModelsConfig";
 import { getNotificationState, type NotificationState } from "@/lib/browser-notifications";
 import { hasPushRegistration, setupPushSubscription } from "@/lib/push-client";
+import { setNotificationPreference, useNotificationPreferences } from "@/hooks/useNotificationPreferences";
 import { SkillsConfig } from "./SkillsConfig";
 import { AgentsConfig } from "./AgentsConfig";
 import { PluginsConfig } from "./PluginsConfig";
@@ -93,6 +95,10 @@ const QUEUE_MODES = [
   ["one-at-a-time", "settings.queueModeOneAtATime"],
   ["all", "settings.queueModeAll"],
 ] as const;
+const NOTIFICATION_KIND_SWITCHES = [
+  ["turnComplete", "settings.notifyTurnComplete"],
+  ["needsInput", "settings.notifyNeedsInput"],
+] as const;
 
 function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange }: Pick<Props, "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange">) {
   const { locale, setLocale, supportedLocales, t } = useI18n();
@@ -124,6 +130,7 @@ const [autoCompaction, setAutoCompaction] = useState<boolean | null>(null);
   const [queueModes, setQueueModes] = useState<QueueModes | null>(null);
   const [queueModesSaving, setQueueModesSaving] = useState(false);
   const [queueModesError, setQueueModesError] = useState<string | null>(null);
+  const notificationPreferences = useNotificationPreferences();
   const [pushRegistering, setPushRegistering] = useState(false);
   // 浏览器的授权提示还没人回应：和“注册推送”分开，那段时间不能写成“注册中…”。
   const [permissionWaiting, setPermissionWaiting] = useState(false);
@@ -520,11 +527,11 @@ const toggleSleepInhibit = async (enabled: boolean) => {
         // 没授权（关掉了提示或点了拒绝）不是出错：状态行已经写明是未开启还是被屏蔽。
         // 刚开启：页面通知已经可用，推送放到后台注册（任务完成时 AppShell 也会补注册），
         // 按钮不挂在等推送服务上；要看结果的是之后那个“注册推送”。
-        if (permission === "granted" && pushAvailable) void setupPushSubscription(locale);
+        if (permission === "granted" && pushAvailable && notificationPreferences.enabled) void setupPushSubscription(locale, notificationPreferences);
         return;
       }
       setPushRegistering(true);
-      const ok = await setupPushSubscription(locale);
+      const ok = await setupPushSubscription(locale, notificationPreferences);
       if (!ok) throw new Error("unsupported or not permitted");
       setPushStatus({ kind: "ok", message: t("settings.pushRegistered") });
     } catch (cause) {
@@ -948,15 +955,43 @@ const toggleSleepInhibit = async (enabled: boolean) => {
       </section>
 
       <section className="settings-general-section">
-        <h3 className="settings-general-heading">{t("settings.pushPermission")}</h3>
+        <h3 className="settings-general-heading">{t("settings.notifications")}</h3>
+        {/* AppShell follows these: it re-sends the push subscription or removes it (#2165). */}
+        <div className="settings-chat-options">
+          <div className="settings-chat-option settings-chat-switch-option">
+            <span>{t("settings.browserNotifications")}</span>
+            <ConfigSwitch
+              checked={notificationPreferences.enabled}
+              label={t("settings.browserNotifications")}
+              onChange={(on) => {
+                setPushStatus(null);
+                setNotificationPreference("enabled", on);
+              }}
+            />
+          </div>
+          {NOTIFICATION_KIND_SWITCHES.map(([kind, label]) => (
+            <div
+              key={kind}
+              className={`settings-chat-option settings-chat-switch-option is-nested${notificationPreferences.enabled ? "" : " is-disabled"}`}
+            >
+              <span>{t(label)}</span>
+              <ConfigSwitch
+                checked={notificationPreferences[kind]}
+                disabled={!notificationPreferences.enabled}
+                label={t(label)}
+                onChange={(on) => setNotificationPreference(kind, on)}
+              />
+            </div>
+          ))}
+        </div>
         <div className="settings-shell-option">
           <span>{notificationState ? t(NOTIFICATION_STATE_LABELS[notificationState]) : ""}</span>
-          {/* 没开通知时是“开启”；开了且页面有 Web Push 可注册时才有“注册推送”（iOS 主屏应用重注册用）。 */}
-          {(notificationState === "default" || (notificationState === "granted" && pushAvailable)) && (
+          {/* 没开通知时是“开启”；已授权且页面有 Web Push 时保留“注册推送”（重试 / iOS 主屏应用重注册），主开关关闭时禁用以与上游一致。 */}
+          {(permissionWaiting || notificationState === "default" || (notificationState === "granted" && pushAvailable)) && (
             <button
               type="button"
               className="config-button config-button-small config-button-secondary"
-              disabled={pushRegistering || permissionWaiting}
+              disabled={pushRegistering || permissionWaiting || (notificationState !== "default" && !notificationPreferences.enabled)}
               onClick={() => void registerPush()}
             >
               {permissionWaiting
@@ -1107,12 +1142,15 @@ function usePhoneSettingsLevel(isPhone: boolean, openAtHome: boolean) {
   const levelRef = useRef(level);
   levelRef.current = level;
   const pushedRef = useRef(0);
+  // At the level the panel opened at there is no entry of its own to go back over.
+  const [atEntryLevel, setAtEntryLevel] = useState(true);
 
   useEffect(() => {
     if (!isPhone) return;
     const onPopState = () => {
       if (pushedRef.current === 0) return;
       pushedRef.current -= 1;
+      setAtEntryLevel(pushedRef.current === 0);
       setLevel((current) => PHONE_PARENT_LEVEL[current]);
     };
     window.addEventListener("popstate", onPopState);
@@ -1123,6 +1161,7 @@ function usePhoneSettingsLevel(isPhone: boolean, openAtHome: boolean) {
     if (!isPhone) return;
     window.history.pushState(window.history.state, "");
     pushedRef.current += 1;
+    setAtEntryLevel(false);
     setLevel(next);
   }, [isPhone]);
 
@@ -1138,7 +1177,7 @@ function usePhoneSettingsLevel(isPhone: boolean, openAtHome: boolean) {
     if (pushed > 0) window.history.go(-pushed);
   }, []);
 
-  return { level, levelRef, enter, goUp, dropHistory };
+  return { level, levelRef, atEntryLevel, enter, goUp, dropHistory };
 }
 
 export function SettingsPanel({
@@ -1196,6 +1235,12 @@ export function SettingsPanel({
     dropHistory();
     closeSettings();
   }, [closeSettings, dropHistory, t]);
+  // The system Back where the history has no level left: up to the sections
+  // when the panel opened inside one, as the header's Back, then out of Settings.
+  useBackToClose(isPhone && phone.atEntryLevel, () => {
+    if (phone.level === "home") onClose();
+    else goUpPhoneLevel();
+  });
   const sectionLabel = sections.find((item) => item.id === section)?.label ?? t("settings.title");
   // Named by the detail's active row (ConfigSidebarItem); none until one reports.
   const [detailTitle, setDetailTitle] = useState<string | null>(null);

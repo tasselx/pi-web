@@ -8,7 +8,7 @@ import { clearDraft } from "@/lib/draft-store";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
 import { newSessionDeepLink, sessionDeepLink } from "@/lib/session-links";
 import { SELECT_WAIT_MS, cancelHoverPrefetch, prefetchSessionView, prefetchSessionViewOnHover, selectWhenSessionViewReady } from "@/lib/session-view-prefetch";
-import { getProjectActivity, getRecentProjects } from "@/lib/project-groups";
+import { getProjectActivity, getRecentProjects, initialProjectRoot } from "@/lib/project-groups";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import {
   archivedFamilyIds,
@@ -765,12 +765,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
   // The session list and who runs (hooks/useSessionCatalog.ts).
   const {
-    allSessions, setAllSessions, loading, sessionDetailsLoaded, error,
+    allSessions, setAllSessions, loading, sessionDetailsLoaded, detailsSettled, error,
     runningSessionIds, awaitingInputSessionIds, subagentsActiveSessionIds,
     loadSessions, runningObservedAtRef, serverClockRef, currentSuppressedCompletionSessionIdsRef,
   } = useSessionCatalog({
     refreshKey,
     noteUiRevision,
+    detailsAtOnce: !initialSessionId && !skipInitialProjectSelection,
     // Drop markers for deleted sessions and for hidden family members
     // (subagents, side chats), whose completion is intentionally silent
     // even if an older client marked them unread.
@@ -1004,8 +1005,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }, [onRunningSessionIdsChange, runningSessionIds]);
 
   useEffect(() => {
+    if (loading) return;
     onSessionsChange?.(allSessions);
-  }, [allSessions, onSessionsChange]);
+  }, [allSessions, loading, onSessionsChange]);
 
   // The tab strip's favicon mirrors what the rows show (#1483): a persistent
   // badge after the completion sound fades, cleared the same way the blue dot is.
@@ -1178,7 +1180,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
   // Auto-select cwd and restore session from URL on first load
   useEffect(() => {
-    if (allSessions.length === 0 || skipInitialProjectSelection || projectClearedRef.current) return;
+    if (loading || skipInitialProjectSelection || projectClearedRef.current) return;
 
     if (selectedCwd === null) {
       // If restoring a session, set cwd to match that session
@@ -1194,10 +1196,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         onInitialRestoreDone?.();
         if (initialSessionLinked) showToast(t("sidebar.sessionNotFound"));
       }
-      const projects = getRecentProjects(allSessions);
-      if (projects.length > 0) setSelectedCwd(projects[0].root);
+      // A new tab waits for the details, asked for at once then; a link to a
+      // session that is gone keeps picking from the summary.
+      const root = initialProjectRoot(allSessions, Boolean(initialSessionId) || detailsSettled);
+      if (root) setSelectedCwd(root);
     }
-  }, [allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onSelectSession, onInitialRestoreDone, showToast, t]);
+  }, [loading, allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, detailsSettled, onSelectSession, onInitialRestoreDone, showToast, t]);
 
   // Both pickers create through here: the worktree is listed at once, so
   // projectFor() keeps it in the project before the refetch lands, and

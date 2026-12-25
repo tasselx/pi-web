@@ -14,7 +14,7 @@ const INFO_PANELS = ["SystemPromptPanel", "ToolDefinitionsPanel"];
 
 function dynamicDecl(name) {
   return new RegExp(
-    `const ${name} = dynamic\\(\\(\\) => import\\("\\./${name}"\\)\\.then\\(\\(mod\\) => mod\\.${name}\\), \\{ ssr: false \\}\\);`,
+    `const ${name} = dynamic\\(\\(\\) => loadPagePart\\(\\(\\) => import\\("\\./${name}"\\)\\.then\\(\\(mod\\) => mod\\.${name}\\)\\), \\{ ssr: false \\}\\);`,
   );
 }
 
@@ -26,9 +26,13 @@ test("AppShell dynamically loads default-closed heavy panels without static valu
   const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 
   assert.match(shellSource, /import dynamic from "next\/dynamic";/);
+  assert.match(shellSource, /import \{ loadPagePart \} from "@\/lib\/page-part";/);
 
   for (const name of SHELL_PANELS) {
-    assert.match(shellSource, dynamicDecl(name), `${name} should be loaded via next/dynamic with ssr: false`);
+    assert.match(shellSource, dynamicDecl(name), `${name} should be loaded via next/dynamic with loadPagePart and ssr: false`);
+    assert.doesNotMatch(shellSource, staticImport(name), `${name} must not have a static value import in AppShell.tsx`);
+  }
+  for (const name of INFO_PANELS) {
     assert.doesNotMatch(shellSource, staticImport(name), `${name} must not have a static value import in AppShell.tsx`);
   }
 });
@@ -39,7 +43,7 @@ test("the session info popover dynamically loads its heavy tabs", async () => {
   assert.match(infoSource, /import dynamic from "next\/dynamic";/);
 
   for (const name of INFO_PANELS) {
-    assert.match(infoSource, dynamicDecl(name), `${name} should be loaded via next/dynamic with ssr: false`);
+    assert.match(infoSource, dynamicDecl(name), `${name} should be loaded via next/dynamic with loadPagePart and ssr: false`);
     assert.doesNotMatch(infoSource, staticImport(name), `${name} must not have a static value import in SessionInfoPanel.tsx`);
   }
 });

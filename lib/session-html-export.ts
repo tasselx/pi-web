@@ -1,10 +1,6 @@
-import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 type PiCodingAgentModule = {
   getPackageDir: () => string;
@@ -23,64 +19,15 @@ async function getPiPackageDir(): Promise<string | null> {
   }
 }
 
-async function getPiCliPath(): Promise<string | null> {
-  const candidates = new Set<string>();
-  const packageDir = await getPiPackageDir();
-
-  if (packageDir) {
-    candidates.add(join(packageDir, "dist", "cli.js"));
-  }
-
-  try {
-    const resolver = (import.meta as ImportMeta & {
-      resolve?: (specifier: string) => string | Promise<string>;
-    }).resolve;
-    if (typeof resolver === "function") {
-      const indexUrl = await resolver("@earendil-works/pi-coding-agent");
-      candidates.add(join(dirname(fileURLToPath(indexUrl)), "cli.js"));
-    }
-  } catch {
-    // Next.js production bundles can strip import.meta.resolve.
-  }
-
-  candidates.add(
-    join(
-      process.cwd(),
-      "node_modules",
-      "@earendil-works",
-      "pi-coding-agent",
-      "dist",
-      "cli.js",
-    ),
-  );
-
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
+// What `pi --export` runs, called in this process: spawning the CLI loads all of pi first,
+// which takes seconds on some machines; the export itself is about 10 ms per MB (#2311).
 async function runPiHtmlExport(filePath: string, outputPath: string): Promise<void> {
-  const cliPath = await getPiCliPath();
-  if (cliPath) {
-    await execFileAsync(process.execPath, [cliPath, "--export", filePath, outputPath], {
-      cwd: process.cwd(),
-      timeout: 30_000,
-      env: {
-        ...process.env,
-        PI_OFFLINE: "1",
-        PI_SKIP_VERSION_CHECK: "1",
-      },
-      maxBuffer: 1024 * 1024,
-    });
-    return;
-  }
-
   const packageDir = await getPiPackageDir();
-  if (!packageDir) throw new Error("pi CLI not found");
+  if (!packageDir) throw new Error("pi-coding-agent package directory not found");
 
   const exporterUrl = pathToFileURL(join(packageDir, "dist", "core", "export-html", "index.js")).href;
-  const { exportFromFile } = (await import(exporterUrl)) as ExportHtmlModule;
+  // A runtime file URL: keep the import native for Node instead of bundling.
+  const { exportFromFile } = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ exporterUrl)) as ExportHtmlModule;
   await exportFromFile(filePath, outputPath);
 }
 
@@ -90,6 +37,6 @@ async function runPiHtmlExport(filePath: string, outputPath: string): Promise<vo
  */
 export async function exportSessionHtmlToFile(filePath: string, outputPath: string): Promise<string> {
   await runPiHtmlExport(filePath, outputPath);
-  // 上游 1fbf6c6：pi 1.5.0 的导出模板已改为迭代遍历，旧的字符串补丁匹配不到会让导出必抛错，故直接返回原文
+  // pi 1.5.0+ 的导出模板已改为迭代遍历，旧的字符串补丁匹配不到会让导出必抛错，故直接返回原文
   return readFileSync(outputPath, "utf8");
 }

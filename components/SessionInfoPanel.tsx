@@ -6,10 +6,11 @@ import type { ToolEntry } from "@/lib/tool-presets";
 import type { ContextUsageInfo, MessageContextSummary } from "@/lib/context-breakdown";
 import type { MessageKey, Translate } from "@/lib/i18n/types";
 import { ContextBreakdownPanel } from "./ContextBreakdownPanel";
+import { loadPagePart } from "@/lib/page-part";
 
 // The two heaviest tabs load with the tab, not with the panel (#2069).
-const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((mod) => mod.SystemPromptPanel), { ssr: false });
-const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
+const SystemPromptPanel = dynamic(() => loadPagePart(() => import("./SystemPromptPanel").then((mod) => mod.SystemPromptPanel)), { ssr: false });
+const ToolDefinitionsPanel = dynamic(() => loadPagePart(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel)), { ssr: false });
 
 const TABS = ["overview", "context", "system", "tools"] as const;
 export type SessionInfoTab = (typeof TABS)[number];
@@ -25,6 +26,7 @@ const TAB_LABEL_KEY: Record<SessionInfoTab, MessageKey> = {
 interface SessionInfoPanelProps {
   /** 「概览」页：会话、项目、消息、Token。AppShell 按当前统计算好；还没有统计时是一句提示。 */
   children: ReactNode;
+  cwd: string | null;
   systemPrompt: string | null;
   tools: ToolEntry[] | null;
   systemInfoLoading: boolean;
@@ -44,6 +46,7 @@ interface SessionInfoPanelProps {
  */
 export function SessionInfoPanel({
   children,
+  cwd,
   systemPrompt,
   tools,
   systemInfoLoading,
@@ -123,7 +126,7 @@ export function SessionInfoPanel({
           </div>
         )}
         {tab === "system" && (
-          <SystemPromptPanel loading={systemInfoLoading} prompt={systemPrompt} translate={translate} />
+          <SystemPromptPanel cwd={cwd} loading={systemInfoLoading} prompt={systemPrompt} translate={translate} />
         )}
         {tab === "tools" && (
           <ToolDefinitionsPanel loading={systemInfoLoading} tools={tools} translate={translate} />

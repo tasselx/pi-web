@@ -117,7 +117,7 @@ PI_WEB_PASSWORD='длинный-случайный-пароль' pi-web --hostna
 
 ### Docker
 
-Каждый релиз публикует образ в `ghcr.io/agegr/pi-web`; см. [Running Pi Web in Docker](./docker.md).
+Этот форк не публикует образ контейнера: соберите его из исходников командой `docker compose up --build`. Пример Compose и необходимые тома см. в [Running Pi Web in Docker](./docker.md).
 
 ### HTTP-прокси
 

@@ -133,3 +133,13 @@ test("System prompt and Tool definitions are pages of Session info, which a fres
   assert.doesNotMatch(text, /!sessionStats && !contextUsage/);
   assert.match(text, /renderSessionStatsButton = \(mobile: boolean\) => \{[^]*?if \(!mobile && !showChat\) return null;/);
 });
+
+test("the Chat | Trajectory tabs replace the old Full history export button (10-28 fork design)", () => {
+  assert.doesNotMatch(text, /handleViewFullHistory|history\.full|history\.label|history\.unsaved/);
+  assert.doesNotMatch(text, /data-mobile-toolbar-action=\{mobile \? "history"/);
+  const start = text.indexOf("const renderChatToolbarActions =");
+  const end = text.indexOf("const renderSessionPanelButtons", start);
+  const block = text.slice(start, end);
+  assert.match(block, /<ChatViewTabs/);
+  assert.doesNotMatch(block, /\/api\/sessions\/.*\/export/);
+});

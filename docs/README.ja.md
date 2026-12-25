@@ -117,7 +117,7 @@ PI_WEB_PASSWORD='十分に長いランダムなパスワード' pi-web --hostnam
 
 ### Docker
 
-リリースごとに `ghcr.io/agegr/pi-web` へイメージを公開しています。[Running Pi Web in Docker](./docker.md) を参照してください。
+このフォークはコンテナイメージを公開していません。チェックアウトしたディレクトリで `docker compose up --build` を実行してビルドしてください。Compose の例と保持すべきボリュームについては [Running Pi Web in Docker](./docker.md) を参照してください。
 
 ### HTTP プロキシ
 
